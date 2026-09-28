@@ -665,6 +665,13 @@ async def create_proxy_node_status_log_entry(
     abort: bool = False,
     client_ip: Optional[str] = None,
     node_api_key_id: Optional[UUID] = None,
+    taiyi_user_id: Optional[str] = None,
+    taiyi_username: Optional[str] = None,
+    taiyi_app_id: Optional[str] = None,
+    taiyi_flow_id: Optional[str] = None,
+    taiyi_session_id: Optional[str] = None,
+    taiyi_run_id: Optional[str] = None,
+    taiyi_request_id: Optional[str] = None,
 ) -> ProxyNodeStatusLog:
     """Create a proxy node status log entry."""
 
@@ -693,6 +700,13 @@ async def create_proxy_node_status_log_entry(
         abort=abort,
         client_ip=client_ip,
         node_api_key_id=node_api_key_id,
+        taiyi_user_id=taiyi_user_id,
+        taiyi_username=taiyi_username,
+        taiyi_app_id=taiyi_app_id,
+        taiyi_flow_id=taiyi_flow_id,
+        taiyi_session_id=taiyi_session_id,
+        taiyi_run_id=taiyi_run_id,
+        taiyi_request_id=taiyi_request_id,
         process_id=await get_db_process_id(session)
     )
     session.add(log_entry)

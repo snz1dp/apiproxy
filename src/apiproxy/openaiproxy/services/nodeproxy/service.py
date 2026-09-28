@@ -330,6 +330,16 @@ class _RequestContext:
     # 本请求内已失败（限额/无效）的节点密钥ID集合：同节点重试时排除，
     # 避免加权随机再次选中刚失败的密钥
     attempted_api_key_ids: set = field(default_factory=set)
+    # 太乙智启后端传递的用户身份与链路追踪信息（X-Taiyi-* 请求头）
+    taiyi_user_id: Optional[str] = None
+    taiyi_username: Optional[str] = None
+    taiyi_app_id: Optional[str] = None
+    taiyi_flow_id: Optional[str] = None
+    taiyi_session_id: Optional[str] = None
+    taiyi_run_id: Optional[str] = None
+    taiyi_request_id: Optional[str] = None
+    taiyi_app_sticky: Optional[str] = None
+    taiyi_request_trace_id: Optional[str] = None
 
 
 @dataclass
@@ -446,12 +456,14 @@ class NodeProxyService(Service):
         api_key_id: Optional[str] = None,
         exclude_api_key_ids: Optional[set[UUID]] = None,
         attempted_api_key_ids: Optional[set[UUID]] = None,
+        taiyi_user_identity: Optional[dict] = None,
     ) -> _RequestContext:
         """Prepare runtime bookkeeping before dispatching a request.
 
         Args:
             exclude_api_key_ids: 选择密钥时需排除的ID集合（本请求内已失败的密钥）。
             attempted_api_key_ids: 跨尝试保持的已失败密钥ID集合（写入上下文）。
+            taiyi_user_identity: 太乙智启后端传递的用户身份与链路追踪信息（X-Taiyi-* 请求头）。
         """
 
         normalized_type = self._normalize_model_type(model_type)
@@ -468,6 +480,16 @@ class NodeProxyService(Service):
             client_ip=client_ip,
             api_key_id=api_key_id,
         )
+        if taiyi_user_identity:
+            context.taiyi_user_id = taiyi_user_identity.get("taiyi_user_id")
+            context.taiyi_username = taiyi_user_identity.get("taiyi_username")
+            context.taiyi_app_id = taiyi_user_identity.get("taiyi_app_id")
+            context.taiyi_flow_id = taiyi_user_identity.get("taiyi_flow_id")
+            context.taiyi_session_id = taiyi_user_identity.get("taiyi_session_id")
+            context.taiyi_run_id = taiyi_user_identity.get("taiyi_run_id")
+            context.taiyi_request_id = taiyi_user_identity.get("taiyi_request_id")
+            context.taiyi_app_sticky = taiyi_user_identity.get("taiyi_app_sticky")
+            context.taiyi_request_trace_id = taiyi_user_identity.get("taiyi_request_trace_id")
 
         # 北向配额预占（API Key + App 双层）
         self._reserve_northbound_quota(
@@ -3351,6 +3373,13 @@ class NodeProxyService(Service):
                 client_ip=context.client_ip,
                 abort=context.abort,
                 node_api_key_id=context.node_api_key_id,
+                taiyi_user_id=context.taiyi_user_id,
+                taiyi_username=context.taiyi_username,
+                taiyi_app_id=context.taiyi_app_id,
+                taiyi_flow_id=context.taiyi_flow_id,
+                taiyi_session_id=context.taiyi_session_id,
+                taiyi_run_id=context.taiyi_run_id,
+                taiyi_request_id=context.taiyi_request_id,
             )
             return log_entry.id
 
@@ -3429,6 +3458,13 @@ class NodeProxyService(Service):
                     client_ip=context.client_ip,
                     abort=context.abort,
                     node_api_key_id=context.node_api_key_id,
+                    taiyi_user_id=context.taiyi_user_id,
+                    taiyi_username=context.taiyi_username,
+                    taiyi_app_id=context.taiyi_app_id,
+                    taiyi_flow_id=context.taiyi_flow_id,
+                    taiyi_session_id=context.taiyi_session_id,
+                    taiyi_run_id=context.taiyi_run_id,
+                    taiyi_request_id=context.taiyi_request_id,
                 )
             else:
                 await update_proxy_node_status_log_entry(

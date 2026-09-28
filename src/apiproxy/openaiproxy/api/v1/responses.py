@@ -35,7 +35,10 @@ from openaiproxy.services.nodeproxy.exceptions import (
     NodeModelQuotaExceeded,
 )
 from openaiproxy.services.nodeproxy.service import NodeProxyService, create_error_response
-from openaiproxy.utils.viagateway import get_client_real_ip_via_gateway
+from openaiproxy.utils.viagateway import (
+    extract_taiyi_user_identity,
+    get_client_real_ip_via_gateway,
+)
 
 
 def _estimate_responses_prompt_tokens(request: ResponsesRequest) -> int:
@@ -172,6 +175,7 @@ async def responses_v1(
     prompt_token_estimate = _estimate_responses_prompt_tokens(request)
     total_token_estimate = _estimate_responses_total_tokens(request)
     client_ip = get_client_real_ip_via_gateway(raw_request)
+    taiyi_user_identity = extract_taiyi_user_identity(raw_request)
     try:
         request_ctx = nodeproxy_service.pre_call(
             node_url,
@@ -186,6 +190,7 @@ async def responses_v1(
             request_data=request_payload,
             client_ip=client_ip,
             api_key_id=access_ctx.api_key_id,
+            taiyi_user_identity=taiyi_user_identity,
         )
     except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
         message = str(exc) or '配额已耗尽'
@@ -377,6 +382,7 @@ async def responses_v1(
                         api_key_id=access_ctx.api_key_id,
                         exclude_api_key_ids=attempted_api_key_ids,
                         attempted_api_key_ids=attempted_api_key_ids,
+                        taiyi_user_identity=taiyi_user_identity,
                     )
                 except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
                     message = str(exc) or '配额已耗尽'
@@ -437,6 +443,7 @@ async def responses_v1(
                     request_data=request_payload,
                     client_ip=client_ip,
                     api_key_id=access_ctx.api_key_id,
+                    taiyi_user_identity=taiyi_user_identity,
                 )
             except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
                 message = str(exc) or '配额已耗尽'
