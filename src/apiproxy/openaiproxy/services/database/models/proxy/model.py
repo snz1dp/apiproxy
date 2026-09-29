@@ -476,49 +476,49 @@ class ProxyNodeStatusLog(SQLModel, table=True):
     )
     """客户端IP地址"""
 
-    taiyi_user_id: Optional[str] = Field(
+    user_id: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, index=True, nullable=True),
     )
     """太乙智启后端传递的最终用户ID（X-Taiyi-User-Id）"""
 
-    taiyi_username: Optional[str] = Field(
+    username: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, nullable=True),
     )
     """太乙智启后端传递的最终用户名（X-Taiyi-Username）"""
 
-    taiyi_app_id: Optional[str] = Field(
+    app_id: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, nullable=True),
     )
     """太乙智启后端传递的应用ID（X-Taiyi-App-Id）"""
 
-    taiyi_flow_id: Optional[str] = Field(
+    flow_id: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, nullable=True),
     )
     """太乙智启后端传递的Agent/Flow ID（X-Taiyi-Flow-Id）"""
 
-    taiyi_session_id: Optional[str] = Field(
+    session_id: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, index=True, nullable=True),
     )
     """太乙智启后端传递的会话ID（X-Taiyi-Session-Id）"""
 
-    taiyi_run_id: Optional[str] = Field(
+    run_id: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, index=True, nullable=True),
     )
     """太乙智启后端传递的Flow执行ID（X-Taiyi-Run-Id）"""
 
-    taiyi_request_id: Optional[str] = Field(
+    request_id: Optional[str] = Field(
         default=None,
         max_length=100,
         sa_column=Column(VARCHAR, nullable=True),

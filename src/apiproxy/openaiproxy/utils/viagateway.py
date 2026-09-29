@@ -211,15 +211,15 @@ def extract_taiyi_user_identity(request: Request) -> dict:
     返回 dict，键不存在时值为 None；调用方据此关联请求日志与按用户计量。
     """
     return {
-        "taiyi_user_id": get_taiyi_user_id(request),
-        "taiyi_username": get_taiyi_username(request),
-        "taiyi_app_id": get_taiyi_app_id(request),
-        "taiyi_flow_id": get_taiyi_flow_id(request),
-        "taiyi_session_id": get_taiyi_session_id(request),
-        "taiyi_run_id": get_taiyi_run_id(request),
-        "taiyi_request_id": get_taiyi_request_id(request),
-        "taiyi_app_sticky": get_taiyi_app_sticky(request),
-        "taiyi_request_trace_id": get_taiyi_request_trace_id(request),
+        "user_id": get_taiyi_user_id(request),
+        "username": get_taiyi_username(request),
+        "app_id": get_taiyi_app_id(request),
+        "flow_id": get_taiyi_flow_id(request),
+        "session_id": get_taiyi_session_id(request),
+        "run_id": get_taiyi_run_id(request),
+        "request_id": get_taiyi_request_id(request),
+        "app_sticky": get_taiyi_app_sticky(request),
+        "request_trace_id": get_taiyi_request_trace_id(request),
     }
 
 def build_publish_url_via_gateway(request: Request, target_url: str) -> str:

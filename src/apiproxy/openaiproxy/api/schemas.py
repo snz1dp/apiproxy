@@ -857,6 +857,13 @@ class ModelServiceRequestLogResponse(BaseModel):
     error_stack: Optional[str]
     process_id: Optional[str]
     client_ip: Optional[str]
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+    app_id: Optional[str] = None
+    flow_id: Optional[str] = None
+    session_id: Optional[str] = None
+    run_id: Optional[str] = None
+    request_id: Optional[str] = None
     node_api_key_id: Optional[UUID]
 
 

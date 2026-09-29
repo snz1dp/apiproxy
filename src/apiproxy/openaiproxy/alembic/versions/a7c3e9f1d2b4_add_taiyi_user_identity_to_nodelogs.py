@@ -23,41 +23,41 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     with op.batch_alter_table('openaiapi_nodelogs', schema=None) as batch_op:
-        batch_op.add_column(sa.Column('taiyi_user_id', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('taiyi_username', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('taiyi_app_id', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('taiyi_flow_id', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('taiyi_session_id', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('taiyi_run_id', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('taiyi_request_id', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('user_id', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('username', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('app_id', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('flow_id', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('session_id', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('run_id', sa.VARCHAR(length=100), nullable=True))
+        batch_op.add_column(sa.Column('request_id', sa.VARCHAR(length=100), nullable=True))
 
     op.create_index(
-        'ix_openaiapi_nodelogs_taiyi_user_id',
+        'ix_openaiapi_nodelogs_user_id',
         'openaiapi_nodelogs',
-        ['taiyi_user_id'],
+        ['user_id'],
     )
     op.create_index(
-        'ix_openaiapi_nodelogs_taiyi_session_id',
+        'ix_openaiapi_nodelogs_session_id',
         'openaiapi_nodelogs',
-        ['taiyi_session_id'],
+        ['session_id'],
     )
     op.create_index(
-        'ix_openaiapi_nodelogs_taiyi_run_id',
+        'ix_openaiapi_nodelogs_run_id',
         'openaiapi_nodelogs',
-        ['taiyi_run_id'],
+        ['run_id'],
     )
 
 
 def downgrade() -> None:
-    op.drop_index('ix_openaiapi_nodelogs_taiyi_run_id', table_name='openaiapi_nodelogs')
-    op.drop_index('ix_openaiapi_nodelogs_taiyi_session_id', table_name='openaiapi_nodelogs')
-    op.drop_index('ix_openaiapi_nodelogs_taiyi_user_id', table_name='openaiapi_nodelogs')
+    op.drop_index('ix_openaiapi_nodelogs_run_id', table_name='openaiapi_nodelogs')
+    op.drop_index('ix_openaiapi_nodelogs_session_id', table_name='openaiapi_nodelogs')
+    op.drop_index('ix_openaiapi_nodelogs_user_id', table_name='openaiapi_nodelogs')
 
     with op.batch_alter_table('openaiapi_nodelogs', schema=None) as batch_op:
-        batch_op.drop_column('taiyi_request_id')
-        batch_op.drop_column('taiyi_run_id')
-        batch_op.drop_column('taiyi_session_id')
-        batch_op.drop_column('taiyi_flow_id')
-        batch_op.drop_column('taiyi_app_id')
-        batch_op.drop_column('taiyi_username')
-        batch_op.drop_column('taiyi_user_id')
+        batch_op.drop_column('request_id')
+        batch_op.drop_column('run_id')
+        batch_op.drop_column('session_id')
+        batch_op.drop_column('flow_id')
+        batch_op.drop_column('app_id')
+        batch_op.drop_column('username')
+        batch_op.drop_column('user_id')

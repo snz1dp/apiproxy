@@ -665,13 +665,13 @@ async def create_proxy_node_status_log_entry(
     abort: bool = False,
     client_ip: Optional[str] = None,
     node_api_key_id: Optional[UUID] = None,
-    taiyi_user_id: Optional[str] = None,
-    taiyi_username: Optional[str] = None,
-    taiyi_app_id: Optional[str] = None,
-    taiyi_flow_id: Optional[str] = None,
-    taiyi_session_id: Optional[str] = None,
-    taiyi_run_id: Optional[str] = None,
-    taiyi_request_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    username: Optional[str] = None,
+    app_id: Optional[str] = None,
+    flow_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    run_id: Optional[str] = None,
+    request_id: Optional[str] = None,
 ) -> ProxyNodeStatusLog:
     """Create a proxy node status log entry."""
 
@@ -700,13 +700,13 @@ async def create_proxy_node_status_log_entry(
         abort=abort,
         client_ip=client_ip,
         node_api_key_id=node_api_key_id,
-        taiyi_user_id=taiyi_user_id,
-        taiyi_username=taiyi_username,
-        taiyi_app_id=taiyi_app_id,
-        taiyi_flow_id=taiyi_flow_id,
-        taiyi_session_id=taiyi_session_id,
-        taiyi_run_id=taiyi_run_id,
-        taiyi_request_id=taiyi_request_id,
+        user_id=user_id,
+        username=username,
+        app_id=app_id,
+        flow_id=flow_id,
+        session_id=session_id,
+        run_id=run_id,
+        request_id=request_id,
         process_id=await get_db_process_id(session)
     )
     session.add(log_entry)
@@ -925,6 +925,13 @@ async def select_proxy_node_status_logs(
     actions: List[RequestAction | str] | None = None,
     ownerapp_id: Optional[str] = None,
     model_name: Optional[str] = None,
+    user_id: Optional[str] = None,
+    username: Optional[str] = None,
+    app_id: Optional[str] = None,
+    flow_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    run_id: Optional[str] = None,
+    request_id: Optional[str] = None,
     error: Optional[bool] = None,
     abort: Optional[bool] = None,
     stream: Optional[bool] = None,
@@ -937,7 +944,11 @@ async def select_proxy_node_status_logs(
     *,
     session: AsyncSession,
 ) -> List[ProxyNodeStatusLog]:
-    """查询节点请求日志。"""
+    """查询节点请求日志。
+
+    支持按太乙智启用户身份字段（user_id/username/app_id/flow_id/session_id/run_id/request_id）
+    过滤，语义与 ownerapp_id 一致：非空字符串精确匹配，空字符串匹配 NULL。
+    """
     smts = select(ProxyNodeStatusLog)
 
     if log_ids:
@@ -962,6 +973,42 @@ async def select_proxy_node_status_logs(
             smts = smts.where(ProxyNodeStatusLog.model_name == model_name)
         else:
             smts = smts.where(ProxyNodeStatusLog.model_name.is_(None))
+
+    if user_id is not None:
+        if user_id:
+            smts = smts.where(ProxyNodeStatusLog.user_id == user_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.user_id.is_(None))
+    if username is not None:
+        if username:
+            smts = smts.where(ProxyNodeStatusLog.username == username)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.username.is_(None))
+    if app_id is not None:
+        if app_id:
+            smts = smts.where(ProxyNodeStatusLog.app_id == app_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.app_id.is_(None))
+    if flow_id is not None:
+        if flow_id:
+            smts = smts.where(ProxyNodeStatusLog.flow_id == flow_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.flow_id.is_(None))
+    if session_id is not None:
+        if session_id:
+            smts = smts.where(ProxyNodeStatusLog.session_id == session_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.session_id.is_(None))
+    if run_id is not None:
+        if run_id:
+            smts = smts.where(ProxyNodeStatusLog.run_id == run_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.run_id.is_(None))
+    if request_id is not None:
+        if request_id:
+            smts = smts.where(ProxyNodeStatusLog.request_id == request_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.request_id.is_(None))
 
     if error is not None:
         smts = smts.where(ProxyNodeStatusLog.error == error)
@@ -1006,6 +1053,13 @@ async def count_proxy_node_status_logs(
     actions: List[RequestAction | str] | None = None,
     ownerapp_id: Optional[str] = None,
     model_name: Optional[str] = None,
+    user_id: Optional[str] = None,
+    username: Optional[str] = None,
+    app_id: Optional[str] = None,
+    flow_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    run_id: Optional[str] = None,
+    request_id: Optional[str] = None,
     error: Optional[bool] = None,
     abort: Optional[bool] = None,
     stream: Optional[bool] = None,
@@ -1015,7 +1069,11 @@ async def count_proxy_node_status_logs(
     *,
     session: AsyncSession,
 ) -> int:
-    """统计节点请求日志数量。"""
+    """统计节点请求日志数量。
+
+    支持按太乙智启用户身份字段（user_id/username/app_id/flow_id/session_id/run_id/request_id）
+    过滤，语义与 select_proxy_node_status_logs 一致。
+    """
     smts = select(func.count(ProxyNodeStatusLog.id))
 
     if log_ids:
@@ -1047,6 +1105,42 @@ async def count_proxy_node_status_logs(
             smts = smts.where(ProxyNodeStatusLog.model_name == model_name)
         else:
             smts = smts.where(ProxyNodeStatusLog.model_name.is_(None))
+
+    if user_id is not None:
+        if user_id:
+            smts = smts.where(ProxyNodeStatusLog.user_id == user_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.user_id.is_(None))
+    if username is not None:
+        if username:
+            smts = smts.where(ProxyNodeStatusLog.username == username)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.username.is_(None))
+    if app_id is not None:
+        if app_id:
+            smts = smts.where(ProxyNodeStatusLog.app_id == app_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.app_id.is_(None))
+    if flow_id is not None:
+        if flow_id:
+            smts = smts.where(ProxyNodeStatusLog.flow_id == flow_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.flow_id.is_(None))
+    if session_id is not None:
+        if session_id:
+            smts = smts.where(ProxyNodeStatusLog.session_id == session_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.session_id.is_(None))
+    if run_id is not None:
+        if run_id:
+            smts = smts.where(ProxyNodeStatusLog.run_id == run_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.run_id.is_(None))
+    if request_id is not None:
+        if request_id:
+            smts = smts.where(ProxyNodeStatusLog.request_id == request_id)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.request_id.is_(None))
 
     if start_time is not None:
         smts = smts.where(ProxyNodeStatusLog.start_at >= start_time)

@@ -331,15 +331,15 @@ class _RequestContext:
     # 避免加权随机再次选中刚失败的密钥
     attempted_api_key_ids: set = field(default_factory=set)
     # 太乙智启后端传递的用户身份与链路追踪信息（X-Taiyi-* 请求头）
-    taiyi_user_id: Optional[str] = None
-    taiyi_username: Optional[str] = None
-    taiyi_app_id: Optional[str] = None
-    taiyi_flow_id: Optional[str] = None
-    taiyi_session_id: Optional[str] = None
-    taiyi_run_id: Optional[str] = None
-    taiyi_request_id: Optional[str] = None
-    taiyi_app_sticky: Optional[str] = None
-    taiyi_request_trace_id: Optional[str] = None
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+    app_id: Optional[str] = None
+    flow_id: Optional[str] = None
+    session_id: Optional[str] = None
+    run_id: Optional[str] = None
+    request_id: Optional[str] = None
+    app_sticky: Optional[str] = None
+    request_trace_id: Optional[str] = None
 
 
 @dataclass
@@ -481,15 +481,15 @@ class NodeProxyService(Service):
             api_key_id=api_key_id,
         )
         if taiyi_user_identity:
-            context.taiyi_user_id = taiyi_user_identity.get("taiyi_user_id")
-            context.taiyi_username = taiyi_user_identity.get("taiyi_username")
-            context.taiyi_app_id = taiyi_user_identity.get("taiyi_app_id")
-            context.taiyi_flow_id = taiyi_user_identity.get("taiyi_flow_id")
-            context.taiyi_session_id = taiyi_user_identity.get("taiyi_session_id")
-            context.taiyi_run_id = taiyi_user_identity.get("taiyi_run_id")
-            context.taiyi_request_id = taiyi_user_identity.get("taiyi_request_id")
-            context.taiyi_app_sticky = taiyi_user_identity.get("taiyi_app_sticky")
-            context.taiyi_request_trace_id = taiyi_user_identity.get("taiyi_request_trace_id")
+            context.user_id = taiyi_user_identity.get("user_id")
+            context.username = taiyi_user_identity.get("username")
+            context.app_id = taiyi_user_identity.get("app_id")
+            context.flow_id = taiyi_user_identity.get("flow_id")
+            context.session_id = taiyi_user_identity.get("session_id")
+            context.run_id = taiyi_user_identity.get("run_id")
+            context.request_id = taiyi_user_identity.get("request_id")
+            context.app_sticky = taiyi_user_identity.get("app_sticky")
+            context.request_trace_id = taiyi_user_identity.get("request_trace_id")
 
         # 北向配额预占（API Key + App 双层）
         self._reserve_northbound_quota(
@@ -3373,13 +3373,13 @@ class NodeProxyService(Service):
                 client_ip=context.client_ip,
                 abort=context.abort,
                 node_api_key_id=context.node_api_key_id,
-                taiyi_user_id=context.taiyi_user_id,
-                taiyi_username=context.taiyi_username,
-                taiyi_app_id=context.taiyi_app_id,
-                taiyi_flow_id=context.taiyi_flow_id,
-                taiyi_session_id=context.taiyi_session_id,
-                taiyi_run_id=context.taiyi_run_id,
-                taiyi_request_id=context.taiyi_request_id,
+                user_id=context.user_id,
+                username=context.username,
+                app_id=context.app_id,
+                flow_id=context.flow_id,
+                session_id=context.session_id,
+                run_id=context.run_id,
+                request_id=context.request_id,
             )
             return log_entry.id
 
@@ -3458,13 +3458,13 @@ class NodeProxyService(Service):
                     client_ip=context.client_ip,
                     abort=context.abort,
                     node_api_key_id=context.node_api_key_id,
-                    taiyi_user_id=context.taiyi_user_id,
-                    taiyi_username=context.taiyi_username,
-                    taiyi_app_id=context.taiyi_app_id,
-                    taiyi_flow_id=context.taiyi_flow_id,
-                    taiyi_session_id=context.taiyi_session_id,
-                    taiyi_run_id=context.taiyi_run_id,
-                    taiyi_request_id=context.taiyi_request_id,
+                    user_id=context.user_id,
+                    username=context.username,
+                    app_id=context.app_id,
+                    flow_id=context.flow_id,
+                    session_id=context.session_id,
+                    run_id=context.run_id,
+                    request_id=context.request_id,
                 )
             else:
                 await update_proxy_node_status_log_entry(
