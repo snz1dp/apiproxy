@@ -490,13 +490,6 @@ class ProxyNodeStatusLog(SQLModel, table=True):
     )
     """太乙智启后端传递的最终用户名（X-Taiyi-Username）"""
 
-    app_id: Optional[str] = Field(
-        default=None,
-        max_length=100,
-        sa_column=Column(VARCHAR, nullable=True),
-    )
-    """太乙智启后端传递的应用ID（X-Taiyi-App-Id）"""
-
     flow_id: Optional[str] = Field(
         default=None,
         max_length=100,

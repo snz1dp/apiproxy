@@ -667,7 +667,6 @@ async def create_proxy_node_status_log_entry(
     node_api_key_id: Optional[UUID] = None,
     user_id: Optional[str] = None,
     username: Optional[str] = None,
-    app_id: Optional[str] = None,
     flow_id: Optional[str] = None,
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
@@ -702,7 +701,6 @@ async def create_proxy_node_status_log_entry(
         node_api_key_id=node_api_key_id,
         user_id=user_id,
         username=username,
-        app_id=app_id,
         flow_id=flow_id,
         session_id=session_id,
         run_id=run_id,
@@ -927,7 +925,6 @@ async def select_proxy_node_status_logs(
     model_name: Optional[str] = None,
     user_id: Optional[str] = None,
     username: Optional[str] = None,
-    app_id: Optional[str] = None,
     flow_id: Optional[str] = None,
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
@@ -946,7 +943,7 @@ async def select_proxy_node_status_logs(
 ) -> List[ProxyNodeStatusLog]:
     """查询节点请求日志。
 
-    支持按太乙智启用户身份字段（user_id/username/app_id/flow_id/session_id/run_id/request_id）
+    支持按太乙智启用户身份字段（user_id/username/flow_id/session_id/run_id/request_id）
     过滤，语义与 ownerapp_id 一致：非空字符串精确匹配，空字符串匹配 NULL。
     """
     smts = select(ProxyNodeStatusLog)
@@ -984,11 +981,6 @@ async def select_proxy_node_status_logs(
             smts = smts.where(ProxyNodeStatusLog.username == username)
         else:
             smts = smts.where(ProxyNodeStatusLog.username.is_(None))
-    if app_id is not None:
-        if app_id:
-            smts = smts.where(ProxyNodeStatusLog.app_id == app_id)
-        else:
-            smts = smts.where(ProxyNodeStatusLog.app_id.is_(None))
     if flow_id is not None:
         if flow_id:
             smts = smts.where(ProxyNodeStatusLog.flow_id == flow_id)
@@ -1055,7 +1047,6 @@ async def count_proxy_node_status_logs(
     model_name: Optional[str] = None,
     user_id: Optional[str] = None,
     username: Optional[str] = None,
-    app_id: Optional[str] = None,
     flow_id: Optional[str] = None,
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
@@ -1071,7 +1062,7 @@ async def count_proxy_node_status_logs(
 ) -> int:
     """统计节点请求日志数量。
 
-    支持按太乙智启用户身份字段（user_id/username/app_id/flow_id/session_id/run_id/request_id）
+    支持按太乙智启用户身份字段（user_id/username/flow_id/session_id/run_id/request_id）
     过滤，语义与 select_proxy_node_status_logs 一致。
     """
     smts = select(func.count(ProxyNodeStatusLog.id))
@@ -1116,11 +1107,6 @@ async def count_proxy_node_status_logs(
             smts = smts.where(ProxyNodeStatusLog.username == username)
         else:
             smts = smts.where(ProxyNodeStatusLog.username.is_(None))
-    if app_id is not None:
-        if app_id:
-            smts = smts.where(ProxyNodeStatusLog.app_id == app_id)
-        else:
-            smts = smts.where(ProxyNodeStatusLog.app_id.is_(None))
     if flow_id is not None:
         if flow_id:
             smts = smts.where(ProxyNodeStatusLog.flow_id == flow_id)

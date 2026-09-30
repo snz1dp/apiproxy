@@ -859,7 +859,6 @@ class ModelServiceRequestLogResponse(BaseModel):
     client_ip: Optional[str]
     user_id: Optional[str] = None
     username: Optional[str] = None
-    app_id: Optional[str] = None
     flow_id: Optional[str] = None
     session_id: Optional[str] = None
     run_id: Optional[str] = None

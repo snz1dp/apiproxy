@@ -226,7 +226,6 @@ async def list_model_service_request_logs(
     model_name: Optional[str] = None,
     user_id: Optional[str] = None,
     username: Optional[str] = None,
-    app_id: Optional[str] = None,
     flow_id: Optional[str] = None,
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
@@ -251,7 +250,6 @@ async def list_model_service_request_logs(
     normalized_model_name = _normalize_optional_str(model_name)
     normalized_user_id = _normalize_optional_str(user_id)
     normalized_username = _normalize_optional_str(username)
-    normalized_app_id = _normalize_optional_str(app_id)
     normalized_flow_id = _normalize_optional_str(flow_id)
     normalized_session_id = _normalize_optional_str(session_id)
     normalized_run_id = _normalize_optional_str(run_id)
@@ -269,7 +267,6 @@ async def list_model_service_request_logs(
         model_name=normalized_model_name,
         user_id=normalized_user_id,
         username=normalized_username,
-        app_id=normalized_app_id,
         flow_id=normalized_flow_id,
         session_id=normalized_session_id,
         run_id=normalized_run_id,
@@ -297,7 +294,6 @@ async def list_model_service_request_logs(
         model_name=normalized_model_name,
         user_id=normalized_user_id,
         username=normalized_username,
-        app_id=normalized_app_id,
         flow_id=normalized_flow_id,
         session_id=normalized_session_id,
         run_id=normalized_run_id,

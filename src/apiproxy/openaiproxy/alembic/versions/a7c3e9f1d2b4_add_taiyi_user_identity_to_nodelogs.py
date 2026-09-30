@@ -25,7 +25,6 @@ def upgrade() -> None:
     with op.batch_alter_table('openaiapi_nodelogs', schema=None) as batch_op:
         batch_op.add_column(sa.Column('user_id', sa.VARCHAR(length=100), nullable=True))
         batch_op.add_column(sa.Column('username', sa.VARCHAR(length=100), nullable=True))
-        batch_op.add_column(sa.Column('app_id', sa.VARCHAR(length=100), nullable=True))
         batch_op.add_column(sa.Column('flow_id', sa.VARCHAR(length=100), nullable=True))
         batch_op.add_column(sa.Column('session_id', sa.VARCHAR(length=100), nullable=True))
         batch_op.add_column(sa.Column('run_id', sa.VARCHAR(length=100), nullable=True))
@@ -58,6 +57,5 @@ def downgrade() -> None:
         batch_op.drop_column('run_id')
         batch_op.drop_column('session_id')
         batch_op.drop_column('flow_id')
-        batch_op.drop_column('app_id')
         batch_op.drop_column('username')
         batch_op.drop_column('user_id')
