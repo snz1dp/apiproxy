@@ -216,9 +216,13 @@ def configure(
     logger.remove()  # Remove default handlers
     logger.patch(patching)
     if log_env.lower() == "container" or log_env.lower() == "container_json":
-        logger.add(sys.stdout, format="{message}", serialize=True)
+        logger.add(sys.stdout, format="{message}", serialize=True, level=log_level.upper())
     elif log_env.lower() == "container_csv":
-        logger.add(sys.stdout, format="{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file} {line} {function} {message}")
+        logger.add(
+            sys.stdout,
+            format="{time:YYYY-MM-DD HH:mm:ss.SSS} {level} {file} {line} {function} {message}",
+            level=log_level.upper(),
+        )
     else:
         # Human-readable
         log_format = (
