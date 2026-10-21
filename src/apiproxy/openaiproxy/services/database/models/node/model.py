@@ -62,6 +62,8 @@ class ModelType(Enum):
     
     rerank = "rerank"
 
+    jev = "jev"
+
 
 class ProtocolType(Enum):
     """Supported upstream protocol types for a node."""

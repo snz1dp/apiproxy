@@ -222,7 +222,7 @@ async def list_model_service_request_logs(
     status_id: Optional[UUID] = None,
     node_api_key_id: Optional[UUID] = None,
     ownerapp_id: Optional[str] = None,
-    action: Optional[str] = "completions,responses,embeddings,rerankdocs,images_generations",
+    action: Optional[str] = "completions,responses,embeddings,rerankdocs,images_generations,decisions",
     model_name: Optional[str] = None,
     user_id: Optional[str] = None,
     username: Optional[str] = None,

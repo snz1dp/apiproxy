@@ -184,6 +184,8 @@ class RequestAction(Enum):
 
     rerankdocs = "rerankdocs"
 
+    decisions = "decisions"
+
 
 class VideoTaskStatus(Enum):
     """视频任务状态枚举。"""

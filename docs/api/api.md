@@ -1066,7 +1066,7 @@
 | proxy_id | UUID | 否 | None | 代理ID |
 | status_id | UUID | 否 | None | 状态ID |
 | ownerapp_id | string | 否 | None | 应用ID |
-| action | string | 否 | "completions,embeddings,rerankdocs" | 请求动作（逗号分隔） |
+| action | string | 否 | "completions,embeddings,rerankdocs,images_generations,decisions" | 请求动作（逗号分隔） |
 | model_name | string | 否 | None | 模型名称 |
 | error | bool | 否 | None | 是否有错误 |
 | abort | bool | 否 | None | 是否中止 |
