@@ -18,7 +18,7 @@ from openaiproxy.services.nodeproxy.exceptions import NorthboundQuotaProcessingE
 from openaiproxy.services.database.models.proxy.model import RequestAction
 from openaiproxy.services.nodeproxy.schemas import NodeApiKeyEntry, Status
 from openaiproxy.services.nodeproxy import service as nodeproxy_service_module
-from openaiproxy.services.nodeproxy.service import NodeProxyService, _RequestContext
+from openaiproxy.services.nodeproxy.service import NodeProxyService, _NodeMetadata, _RequestContext
 from openaiproxy.utils.timezone import current_timezone
 
 
@@ -821,6 +821,110 @@ def test_restore_backend_node_availability_noop_when_already_available(monkeypat
 
     assert restored is False
     assert persisted_reasons == []
+
+def test_restore_node_availability_after_key_recovery_restores_unavailable_node():
+    """密钥恢复后，节点不可用且存在健康密钥时应联动恢复节点。"""
+    service = _build_refresh_service()
+    node_url = 'http://node.example.com'
+    api_key_id = uuid4()
+    status = Status(
+        models=['gpt-4'],
+        types=['chat'],
+        avaiaible=False,
+        api_keys=[
+            NodeApiKeyEntry(
+                api_key_id=api_key_id,
+                api_key='sk-restored',
+                priority=1,
+                max_tokens=None,
+                tokens_used=0,
+            ),
+        ],
+    )
+    service.snode = {node_url: status}
+    service._node_metadata = {
+        node_url: _NodeMetadata(
+            node_id=uuid4(),
+            config_version='',
+            api_key_ids=[api_key_id],
+        ),
+    }
+
+    restore_calls: list[str] = []
+    service.restore_backend_node_availability = (
+        lambda restored_url: restore_calls.append(restored_url) or True
+    )
+
+    service._restore_node_availability_after_key_recovery(api_key_id)
+
+    assert restore_calls == [node_url]
+
+def test_restore_node_availability_after_key_recovery_skips_available_node():
+    """节点本身可用时密钥恢复不触发节点级恢复。"""
+    service = _build_refresh_service()
+    node_url = 'http://node.example.com'
+    api_key_id = uuid4()
+    status = Status(
+        models=['gpt-4'],
+        types=['chat'],
+        avaiaible=True,
+        api_keys=[
+            NodeApiKeyEntry(
+                api_key_id=api_key_id,
+                api_key='sk-restored',
+                priority=1,
+                max_tokens=None,
+                tokens_used=0,
+            ),
+        ],
+    )
+    service.snode = {node_url: status}
+    service.nodes = {node_url: status}
+    service._node_metadata = {
+        node_url: _NodeMetadata(
+            node_id=uuid4(),
+            config_version='',
+            api_key_ids=[api_key_id],
+        ),
+    }
+
+    restore_calls: list[str] = []
+    service.restore_backend_node_availability = (
+        lambda restored_url: restore_calls.append(restored_url) or True
+    )
+
+    service._restore_node_availability_after_key_recovery(api_key_id)
+
+    assert restore_calls == []
+
+def test_restore_node_availability_after_key_recovery_skips_when_no_healthy_keys():
+    """节点不可用但无健康密钥时不触发节点级恢复。"""
+    service = _build_refresh_service()
+    node_url = 'http://node.example.com'
+    api_key_id = uuid4()
+    status = Status(
+        models=['gpt-4'],
+        types=['chat'],
+        avaiaible=False,
+        api_keys=[],
+    )
+    service.snode = {node_url: status}
+    service._node_metadata = {
+        node_url: _NodeMetadata(
+            node_id=uuid4(),
+            config_version='',
+            api_key_ids=[api_key_id],
+        ),
+    }
+
+    restore_calls: list[str] = []
+    service.restore_backend_node_availability = (
+        lambda restored_url: restore_calls.append(restored_url) or True
+    )
+
+    service._restore_node_availability_after_key_recovery(api_key_id)
+
+    assert restore_calls == []
 
 
 def test_cleanup_backend_capacity_exhausted_attempt_rolls_back_and_finalizes(monkeypatch):

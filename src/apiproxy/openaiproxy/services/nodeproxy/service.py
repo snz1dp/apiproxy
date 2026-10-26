@@ -1266,8 +1266,39 @@ class NodeProxyService(Service):
                 if api_key_id in meta.api_key_ids:
                     meta.config_version = ''
 
+        # 密钥恢复后联动恢复节点级可用状态：
+        # 节点可能因该密钥失效（容量耗尽/鉴权失败）被踢出可用池，
+        # 且持久化 ProxyNodeStatus.avaiaible=False 不会因密钥恢复自动清除。
+        # 恢复后若节点已有健康密钥，顺带恢复节点，避免依赖心跳探测兜底。
+        self._restore_node_availability_after_key_recovery(api_key_id)
+
         logger.info('节点API密钥 {} 已被手动重新启用', api_key_id)
         return True
+
+    def _restore_node_availability_after_key_recovery(self, api_key_id: UUID) -> None:
+        """密钥恢复后，若所属节点处于不可用状态且现有健康密钥，恢复节点可用。
+
+        Args:
+            api_key_id: 刚恢复的密钥记录ID。
+        """
+        node_url: Optional[str] = None
+        with self._lock:
+            for node_url_candidate, meta in self._node_metadata.items():
+                if api_key_id in meta.api_key_ids:
+                    node_url = node_url_candidate
+                    break
+
+        if node_url is None:
+            return
+
+        # 节点当前可用则无需处理（_node_has_healthy_api_keys 需要锁，避免嵌套加锁）
+        with self._lock:
+            status = self.snode.get(node_url)
+            if status is not None and status.avaiaible and node_url in self.nodes:
+                return
+
+        if self._node_has_healthy_api_keys(node_url):
+            self.restore_backend_node_availability(node_url)
 
     def _remove_api_key_from_memory(self, api_key_id: UUID) -> None:
         """从本实例所有节点的内存状态中移除指定密钥条目。"""
