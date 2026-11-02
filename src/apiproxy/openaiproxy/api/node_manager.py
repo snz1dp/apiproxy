@@ -645,6 +645,8 @@ async def update_openaiapi_node(
         context=existed.url or str(node_id),
         raise_on_error=False,
     )
+    # 记录更新前的启用状态：禁用→启用切换需要触发节点可用性恢复
+    was_enabled = bool(existed.enabled)
 
     existed = await update_node_record(
         session=session,
@@ -661,7 +663,57 @@ async def update_openaiapi_node(
     ):
         nodeproxy_service.restore_backend_node_availability(existed.url)
 
+    # 重新启用节点（enabled False→True）时同步恢复节点可用状态：
+    # 持久化的 ProxyNodeStatus.avaiaible=False 不会因启用而自动清除，
+    # 刷新循环会继续信任该 False，导致节点启用后仍不可用，需显式恢复
+    if (
+        update_payload.get('enabled') is True
+        and not was_enabled
+        and nodeproxy_service is not None
+    ):
+        nodeproxy_service.restore_backend_node_availability(existed.url)
+
     return _clone_node_with_plain_api_key(existed)
+
+
+@router.post(
+    '/nodes/{node_id}/availability',
+    dependencies=[Depends(check_api_key)],
+    summary='手动恢复节点可用状态',
+)
+async def restore_openaiapi_node_availability(
+    node_id: UUID,
+    *,
+    session: AsyncDbSession,
+    nodeproxy_service: NodeProxyService = Depends(get_node_proxy_service),
+) -> dict:
+    """手动将持久化不可用的节点恢复为可用状态。
+
+    适用场景：节点因密钥全部失效或心跳检查失败被标记为不可用后，
+    密钥已重新配置但节点级 avaiaible 标志无法自动恢复
+    （如 health_check 关闭、节点 /v1/models 接口异常等）。
+
+    恢复动作复用 restore_backend_node_availability：
+    本实例内存恢复 + 跨实例 ProxyNodeStatus.avaiaible 置 True + 清除不可用原因。
+    """
+    existed = await select_node_by_id(node_id, session=session)
+    if not existed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='节点不存在')
+    if not existed.enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='节点处于禁用状态，请先启用节点',
+        )
+
+    restored = False
+    if nodeproxy_service is not None:
+        restored = nodeproxy_service.restore_backend_node_availability(existed.url)
+
+    return {
+        'code': 0,
+        'message': '节点已恢复可用' if restored else '节点当前已可用，无需恢复',
+        'restored': restored,
+    }
 
 
 async def _cleanup_node_runtime_healthcheck_records(

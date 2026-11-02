@@ -330,6 +330,15 @@ class _RequestContext:
     # 本请求内已失败（限额/无效）的节点密钥ID集合：同节点重试时排除，
     # 避免加权随机再次选中刚失败的密钥
     attempted_api_key_ids: set = field(default_factory=set)
+    # 太乙智启后端传递的用户身份与链路追踪信息（X-Taiyi-* 请求头）
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+    flow_id: Optional[str] = None
+    session_id: Optional[str] = None
+    run_id: Optional[str] = None
+    request_id: Optional[str] = None
+    app_sticky: Optional[str] = None
+    request_trace_id: Optional[str] = None
 
 
 @dataclass
@@ -446,12 +455,14 @@ class NodeProxyService(Service):
         api_key_id: Optional[str] = None,
         exclude_api_key_ids: Optional[set[UUID]] = None,
         attempted_api_key_ids: Optional[set[UUID]] = None,
+        taiyi_user_identity: Optional[dict] = None,
     ) -> _RequestContext:
         """Prepare runtime bookkeeping before dispatching a request.
 
         Args:
             exclude_api_key_ids: 选择密钥时需排除的ID集合（本请求内已失败的密钥）。
             attempted_api_key_ids: 跨尝试保持的已失败密钥ID集合（写入上下文）。
+            taiyi_user_identity: 太乙智启后端传递的用户身份与链路追踪信息（X-Taiyi-* 请求头）。
         """
 
         normalized_type = self._normalize_model_type(model_type)
@@ -468,6 +479,20 @@ class NodeProxyService(Service):
             client_ip=client_ip,
             api_key_id=api_key_id,
         )
+        if taiyi_user_identity:
+            context.user_id = taiyi_user_identity.get("user_id")
+            context.username = taiyi_user_identity.get("username")
+            # 应用ID直接复用 ownerapp_id 字段，避免重复存储
+            taiyi_app_id = taiyi_user_identity.get("app_id")
+            # TODO: context的ownerapp_id来源于apikey所属应用
+            if taiyi_app_id:
+                context.ownerapp_id = taiyi_app_id
+            context.flow_id = taiyi_user_identity.get("flow_id")
+            context.session_id = taiyi_user_identity.get("session_id")
+            context.run_id = taiyi_user_identity.get("run_id")
+            context.request_id = taiyi_user_identity.get("request_id")
+            context.app_sticky = taiyi_user_identity.get("app_sticky")
+            context.request_trace_id = taiyi_user_identity.get("request_trace_id")
 
         # 北向配额预占（API Key + App 双层）
         self._reserve_northbound_quota(
@@ -1241,8 +1266,39 @@ class NodeProxyService(Service):
                 if api_key_id in meta.api_key_ids:
                     meta.config_version = ''
 
+        # 密钥恢复后联动恢复节点级可用状态：
+        # 节点可能因该密钥失效（容量耗尽/鉴权失败）被踢出可用池，
+        # 且持久化 ProxyNodeStatus.avaiaible=False 不会因密钥恢复自动清除。
+        # 恢复后若节点已有健康密钥，顺带恢复节点，避免依赖心跳探测兜底。
+        self._restore_node_availability_after_key_recovery(api_key_id)
+
         logger.info('节点API密钥 {} 已被手动重新启用', api_key_id)
         return True
+
+    def _restore_node_availability_after_key_recovery(self, api_key_id: UUID) -> None:
+        """密钥恢复后，若所属节点处于不可用状态且现有健康密钥，恢复节点可用。
+
+        Args:
+            api_key_id: 刚恢复的密钥记录ID。
+        """
+        node_url: Optional[str] = None
+        with self._lock:
+            for node_url_candidate, meta in self._node_metadata.items():
+                if api_key_id in meta.api_key_ids:
+                    node_url = node_url_candidate
+                    break
+
+        if node_url is None:
+            return
+
+        # 节点当前可用则无需处理（_node_has_healthy_api_keys 需要锁，避免嵌套加锁）
+        with self._lock:
+            status = self.snode.get(node_url)
+            if status is not None and status.avaiaible and node_url in self.nodes:
+                return
+
+        if self._node_has_healthy_api_keys(node_url):
+            self.restore_backend_node_availability(node_url)
 
     def _remove_api_key_from_memory(self, api_key_id: UUID) -> None:
         """从本实例所有节点的内存状态中移除指定密钥条目。"""
@@ -3351,6 +3407,12 @@ class NodeProxyService(Service):
                 client_ip=context.client_ip,
                 abort=context.abort,
                 node_api_key_id=context.node_api_key_id,
+                user_id=context.user_id,
+                username=context.username,
+                flow_id=context.flow_id,
+                session_id=context.session_id,
+                run_id=context.run_id,
+                request_id=context.request_id,
             )
             return log_entry.id
 
@@ -3429,6 +3491,12 @@ class NodeProxyService(Service):
                     client_ip=context.client_ip,
                     abort=context.abort,
                     node_api_key_id=context.node_api_key_id,
+                    user_id=context.user_id,
+                    username=context.username,
+                    flow_id=context.flow_id,
+                    session_id=context.session_id,
+                    run_id=context.run_id,
+                    request_id=context.request_id,
                 )
             else:
                 await update_proxy_node_status_log_entry(

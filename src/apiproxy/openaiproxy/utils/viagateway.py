@@ -150,6 +150,78 @@ def get_trace_chain_via_gateway(request: Request) -> str:
     """
     return request.headers.get("x-app-sticky", None)
 
+def get_taiyi_user_id(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的最终用户ID（X-Taiyi-User-Id），如果存在的话
+    """
+    return request.headers.get("x-taiyi-user-id", None)
+
+def get_taiyi_username(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的最终用户名（X-Taiyi-Username），如果存在的话
+    """
+    return request.headers.get("x-taiyi-username", None)
+
+def get_taiyi_app_id(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的应用ID（X-Taiyi-App-Id），如果存在的话
+    """
+    return request.headers.get("x-taiyi-app-id", None)
+
+def get_taiyi_flow_id(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的Agent/Flow ID（X-Taiyi-Flow-Id），如果存在的话
+    """
+    return request.headers.get("x-taiyi-flow-id", None)
+
+def get_taiyi_session_id(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的会话ID（X-Taiyi-Session-Id），如果存在的话
+    """
+    return request.headers.get("x-taiyi-session-id", None)
+
+def get_taiyi_run_id(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的Flow执行ID（X-Taiyi-Run-Id），如果存在的话
+    """
+    return request.headers.get("x-taiyi-run-id", None)
+
+def get_taiyi_request_id(request: Request) -> str:
+    """
+    从请求头中获取太乙智启后端传递的单次LLM请求ID（X-Taiyi-Request-Id），如果存在的话
+    """
+    return request.headers.get("x-taiyi-request-id", None)
+
+def get_taiyi_app_sticky(request: Request) -> str:
+    """
+    从请求头中获取透传的会话粘性标识（X-App-Sticky），如果存在的话
+    """
+    return request.headers.get("x-app-sticky", None)
+
+def get_taiyi_request_trace_id(request: Request) -> str:
+    """
+    从请求头中获取透传的请求追踪ID（X-Request-Id），如果存在的话
+    """
+    return request.headers.get("x-request-id", None)
+
+def extract_taiyi_user_identity(request: Request) -> dict:
+    """
+    从请求头中提取太乙智启后端传递的用户身份与链路追踪信息。
+
+    返回 dict，键不存在时值为 None；调用方据此关联请求日志与按用户计量。
+    """
+    return {
+        "user_id": get_taiyi_user_id(request),
+        "username": get_taiyi_username(request),
+        "app_id": get_taiyi_app_id(request),
+        "flow_id": get_taiyi_flow_id(request),
+        "session_id": get_taiyi_session_id(request),
+        "run_id": get_taiyi_run_id(request),
+        "request_id": get_taiyi_request_id(request),
+        "app_sticky": get_taiyi_app_sticky(request),
+        "request_trace_id": get_taiyi_request_trace_id(request),
+    }
+
 def build_publish_url_via_gateway(request: Request, target_url: str) -> str:
     """
     构建通过网关转发的完整URL地址

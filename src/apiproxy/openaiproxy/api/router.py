@@ -31,6 +31,7 @@ from openaiproxy.api.v1 import (
     anthropic_router,
     audio_router,
     completions_router,
+    decisions_router,
     embeddings_router,
     imagegen_router,
     images_router,
@@ -52,5 +53,6 @@ v1_router.include_router(images_router)
 v1_router.include_router(imagegen_router)
 v1_router.include_router(videos_router)
 v1_router.include_router(rerank_router)
+v1_router.include_router(decisions_router)
 v1_router.include_router(models_router)
 v1_router.include_router(anthropic_router)

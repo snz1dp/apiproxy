@@ -53,6 +53,7 @@ class DummyNodeManager:
 		self.status = {"running": True}
 		self.add_calls: list[tuple[str, dict | None]] = []
 		self.remove_calls: list[str] = []
+		self.restore_calls: list[str] = []
 
 	def add(self, url: str, status):
 		item = status.model_dump() if hasattr(status, "model_dump") else status
@@ -65,7 +66,8 @@ class DummyNodeManager:
 
 	def restore_backend_node_availability(self, url: str) -> bool:
 		"""模拟恢复被临时禁用的节点。"""
-		return False
+		self.restore_calls.append(url)
+		return True
 
 
 @pytest.fixture
@@ -777,3 +779,56 @@ async def test_legacy_node_manager_endpoints(api_client):
 	assert remove_resp.status_code == 200
 	assert remove_resp.json() == "Deleted successfully"
 	assert dummy_manager.remove_calls[-1] == legacy_node_payload["url"]
+
+
+@pytest.mark.asyncio
+async def test_restore_node_availability_endpoint(api_client):
+	"""手动恢复端点：存在节点时调用恢复，不存在时返回404。"""
+	client, dummy_manager, _ = api_client
+
+	missing_resp = await client.post("/nodes/00000000-0000-0000-0000-000000000000/availability")
+	assert missing_resp.status_code == 404
+
+	node_payload = {"url": "http://restore-node.example.com", "name": "restore-node", "verify": False}
+	node_resp = await client.post("/nodes", json=node_payload)
+	node_id = node_resp.json()["id"]
+
+	dummy_manager.restore_calls.clear()
+	restore_resp = await client.post(f"/nodes/{node_id}/availability")
+	assert restore_resp.status_code == 200
+	assert restore_resp.json()["restored"] is True
+	assert dummy_manager.restore_calls == [node_payload["url"]]
+
+	# 节点禁用时拒绝恢复
+	disable_resp = await client.post(f"/nodes/{node_id}", json={"enabled": False})
+	assert disable_resp.status_code == 200
+
+	dummy_manager.restore_calls.clear()
+	blocked_resp = await client.post(f"/nodes/{node_id}/availability")
+	assert blocked_resp.status_code == 400
+	assert dummy_manager.restore_calls == []
+
+
+@pytest.mark.asyncio
+async def test_reenable_disabled_node_restores_availability(api_client):
+	"""禁用→启用节点切换时触发节点可用性恢复。"""
+	client, dummy_manager, _ = api_client
+
+	node_payload = {"url": "http://reenable-node.example.com", "name": "reenable-node", "verify": False}
+	node_resp = await client.post("/nodes", json=node_payload)
+	node_id = node_resp.json()["id"]
+
+	disable_resp = await client.post(f"/nodes/{node_id}", json={"enabled": False})
+	assert disable_resp.status_code == 200
+
+	dummy_manager.restore_calls.clear()
+	enable_resp = await client.post(f"/nodes/{node_id}", json={"enabled": True})
+	assert enable_resp.status_code == 200
+	assert enable_resp.json()["enabled"] is True
+	assert dummy_manager.restore_calls == [node_payload["url"]]
+
+	# 启用→启用的普通更新不重复触发恢复
+	dummy_manager.restore_calls.clear()
+	noop_resp = await client.post(f"/nodes/{node_id}", json={"name": "renamed-node"})
+	assert noop_resp.status_code == 200
+	assert dummy_manager.restore_calls == []

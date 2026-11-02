@@ -222,8 +222,14 @@ async def list_model_service_request_logs(
     status_id: Optional[UUID] = None,
     node_api_key_id: Optional[UUID] = None,
     ownerapp_id: Optional[str] = None,
-    action: Optional[str] = "completions,responses,embeddings,rerankdocs,images_generations",
+    action: Optional[str] = "completions,responses,embeddings,rerankdocs,images_generations,decisions",
     model_name: Optional[str] = None,
+    user_id: Optional[str] = None,
+    username: Optional[str] = None,
+    flow_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    run_id: Optional[str] = None,
+    request_id: Optional[str] = None,
     error: Optional[bool] = None,
     abort: Optional[bool] = None,
     stream: Optional[bool] = None,
@@ -242,6 +248,12 @@ async def list_model_service_request_logs(
 
     normalized_ownerapp_id = _normalize_optional_str(ownerapp_id)
     normalized_model_name = _normalize_optional_str(model_name)
+    normalized_user_id = _normalize_optional_str(user_id)
+    normalized_username = _normalize_optional_str(username)
+    normalized_flow_id = _normalize_optional_str(flow_id)
+    normalized_session_id = _normalize_optional_str(session_id)
+    normalized_run_id = _normalize_optional_str(run_id)
+    normalized_request_id = _normalize_optional_str(request_id)
     action_values = action.split(',') if action is not None else None
 
     request_logs = await select_proxy_node_status_logs(
@@ -253,6 +265,12 @@ async def list_model_service_request_logs(
         actions=action_values,
         ownerapp_id=normalized_ownerapp_id,
         model_name=normalized_model_name,
+        user_id=normalized_user_id,
+        username=normalized_username,
+        flow_id=normalized_flow_id,
+        session_id=normalized_session_id,
+        run_id=normalized_run_id,
+        request_id=normalized_request_id,
         error=error,
         abort=abort,
         stream=stream,
@@ -274,6 +292,12 @@ async def list_model_service_request_logs(
         actions=action_values,
         ownerapp_id=normalized_ownerapp_id,
         model_name=normalized_model_name,
+        user_id=normalized_user_id,
+        username=normalized_username,
+        flow_id=normalized_flow_id,
+        session_id=normalized_session_id,
+        run_id=normalized_run_id,
+        request_id=normalized_request_id,
         error=error,
         abort=abort,
         stream=stream,

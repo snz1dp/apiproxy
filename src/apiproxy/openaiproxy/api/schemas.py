@@ -547,6 +547,33 @@ class RerankRequest(BaseModel):
     user: Optional[str] = None
 
 
+class JevDecisionRequest(BaseModel):
+    """Jev System One decision request.
+
+    Mirrors the TypeSafe System One contract: a `model` identifier
+    (defaults to `jev-latest`), an application `state` (string, object or
+    array) to evaluate, and a non-empty `questions` map of 1-8 named typed
+    questions (choice / score / noul). Extra fields are allowed for
+    forward compatibility with the evolving early-access schema.
+    """
+    model_config = ConfigDict(extra='allow')
+
+    model: Optional[str] = 'jev-latest'
+    state: Union[str, Dict[str, Any], List[Any]]
+    questions: Dict[str, Any]
+    user: Optional[str] = None
+
+    @field_validator('questions')
+    @classmethod
+    def validate_questions(cls, value: Dict[str, Any]) -> Dict[str, Any]:
+        """Ensure the questions map is non-empty and bounded (1-8 questions)."""
+        if not value:
+            raise ValueError('questions must contain at least one question')
+        if len(value) > 8:
+            raise ValueError('questions must contain at most 8 questions')
+        return value
+
+
 class EncodeRequest(BaseModel):
     """Encode request."""
     input: Union[str, List[str]]
@@ -857,6 +884,12 @@ class ModelServiceRequestLogResponse(BaseModel):
     error_stack: Optional[str]
     process_id: Optional[str]
     client_ip: Optional[str]
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+    flow_id: Optional[str] = None
+    session_id: Optional[str] = None
+    run_id: Optional[str] = None
+    request_id: Optional[str] = None
     node_api_key_id: Optional[UUID]
 
 

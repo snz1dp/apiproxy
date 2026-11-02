@@ -29,7 +29,7 @@ from openaiproxy.services.nodeproxy.exceptions import (
     NodeModelQuotaExceeded,
 )
 from openaiproxy.services.nodeproxy.service import NodeProxyService, create_error_response
-from openaiproxy.utils.viagateway import get_client_real_ip_via_gateway
+from openaiproxy.utils.viagateway import get_client_real_ip_via_gateway, extract_taiyi_user_identity
 
 router = APIRouter(tags=["文生图转发接口"])
 
@@ -91,6 +91,7 @@ async def imagegen_generate(
 
     request_payload = orjson.dumps(request_dict).decode('utf-8', errors='ignore')
     client_ip = get_client_real_ip_via_gateway(raw_request)
+    taiyi_user_identity = extract_taiyi_user_identity(raw_request)
 
     error_response, attempt = _prepare_proxy_attempt(
         nodeproxy_service=nodeproxy_service,
@@ -109,6 +110,7 @@ async def imagegen_generate(
         protocol_resolver=_resolve_default_target_protocol,
         quota_error_builder=_build_openai_quota_exceeded_response,
         service_unavailable_builder=_build_openai_service_unavailable_response,
+        taiyi_user_identity=taiyi_user_identity,
     )
     if error_response is not None:
         return error_response

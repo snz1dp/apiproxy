@@ -59,7 +59,10 @@ from openaiproxy.services.nodeproxy.exceptions import (
     NodeModelQuotaExceeded,
 )
 from openaiproxy.services.nodeproxy.service import NodeProxyService, create_error_response
-from openaiproxy.utils.viagateway import get_client_real_ip_via_gateway
+from openaiproxy.utils.viagateway import (
+    extract_taiyi_user_identity,
+    get_client_real_ip_via_gateway,
+)
 
 try:  # pragma: no cover - optional dependency
     import tiktoken  # type: ignore[import-not-found]
@@ -581,6 +584,7 @@ def _prepare_proxy_attempt(
     service_unavailable_builder: Callable[[str], Any],
     attempted_api_key_ids: Optional[set] = None,
     node_excluded_api_key_ids: Optional[set] = None,
+    taiyi_user_identity: Optional[dict] = None,
 ) -> tuple[Optional[Any], Optional[_PreparedProxyAttempt]]:
     """Prepare a proxy attempt (pre_call bookkeeping + runtime config).
 
@@ -604,6 +608,7 @@ def _prepare_proxy_attempt(
             api_key_id=api_key_id,
             exclude_api_key_ids=node_excluded_api_key_ids,
             attempted_api_key_ids=attempted_api_key_ids,
+            taiyi_user_identity=taiyi_user_identity,
         )
     except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
         message = str(exc) or '配额已耗尽'
@@ -657,6 +662,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
     service_unavailable_builder: Callable[[str], Any],
     request_label: str,
     unavailable_message: str = '所有可用节点暂时不可用，请稍后重试',
+    taiyi_user_identity: Optional[dict] = None,
 ) -> tuple[Optional[Any], Optional[_PreparedProxyAttempt]]:
     """容量耗尽后的三级重试：先同节点换密钥，再换节点，最后返回错误。
 
@@ -715,6 +721,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
                 service_unavailable_builder=service_unavailable_builder,
                 attempted_api_key_ids=attempted_api_key_ids,
                 node_excluded_api_key_ids=attempted_api_key_ids,
+                taiyi_user_identity=taiyi_user_identity,
             )
 
     # 层级2：同节点密钥耗尽，切换节点
@@ -754,6 +761,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
         protocol_resolver=protocol_resolver,
         quota_error_builder=quota_error_builder,
         service_unavailable_builder=service_unavailable_builder,
+        taiyi_user_identity=taiyi_user_identity,
     )
 
 
@@ -856,6 +864,7 @@ async def chat_completions_v1(
     prompt_token_estimate = _estimate_chat_prompt_tokens(request)
     total_token_estimate = _estimate_chat_total_tokens(request)
     client_ip = get_client_real_ip_via_gateway(raw_request)
+    taiyi_user_identity = extract_taiyi_user_identity(raw_request)
     error_response, attempt = _prepare_proxy_attempt(
         nodeproxy_service=nodeproxy_service,
         node_url=node_url,
@@ -873,6 +882,7 @@ async def chat_completions_v1(
         protocol_resolver=_resolve_openai_target_protocol,
         quota_error_builder=_build_openai_quota_exceeded_response,
         service_unavailable_builder=_build_openai_service_unavailable_response,
+        taiyi_user_identity=taiyi_user_identity,
     )
     if error_response is not None:
         return error_response
@@ -1059,6 +1069,7 @@ async def chat_completions_v1(
                     quota_error_builder=_build_openai_quota_exceeded_response,
                     service_unavailable_builder=_build_openai_service_unavailable_response,
                     request_label='Chat completions 请求',
+                    taiyi_user_identity=taiyi_user_identity,
                 )
                 if error_response is not None:
                     return error_response
@@ -1168,6 +1179,7 @@ async def completions_v1(
     prompt_token_estimate = _estimate_completion_prompt_tokens(request)
     total_token_estimate = _estimate_completion_total_tokens(request)
     client_ip = get_client_real_ip_via_gateway(raw_request)
+    taiyi_user_identity = extract_taiyi_user_identity(raw_request)
     error_response, attempt = _prepare_proxy_attempt(
         nodeproxy_service=nodeproxy_service,
         node_url=node_url,
@@ -1185,6 +1197,7 @@ async def completions_v1(
         protocol_resolver=_resolve_openai_target_protocol,
         quota_error_builder=_build_openai_quota_exceeded_response,
         service_unavailable_builder=_build_openai_service_unavailable_response,
+        taiyi_user_identity=taiyi_user_identity,
     )
     if error_response is not None:
         return error_response
@@ -1368,6 +1381,7 @@ async def completions_v1(
                     quota_error_builder=_build_openai_quota_exceeded_response,
                     service_unavailable_builder=_build_openai_service_unavailable_response,
                     request_label='Completions 请求',
+                    taiyi_user_identity=taiyi_user_identity,
                 )
                 if error_response is not None:
                     return error_response
