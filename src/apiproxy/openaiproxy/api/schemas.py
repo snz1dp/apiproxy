@@ -650,6 +650,23 @@ class OpenAINodeModelUpdate(BaseModel):
     """OpenAI兼容服务节点模型更新参数"""
     enabled: Optional[bool] = None
 
+
+class NodeModelWithNodeResponse(BaseModel):
+    """跨节点模型查询响应参数。
+
+    id 为节点模型ID（node_model_id），配额数据挂在该ID上；
+    node_name 为所属节点名称，节点被删除时可能为空。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    node_id: UUID
+    node_name: Optional[str] = None
+    model_name: str
+    model_type: ModelType
+    enabled: Optional[bool] = None
+
 class ApiKeyCreate(BaseModel):
     """API Key创建参数"""
     ownerapp_id: str
