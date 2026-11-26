@@ -60,6 +60,29 @@ async def select_app_model_access_policy_by_ownerapp_id(
     return result.first()
 
 
+async def select_app_model_access_policies_by_ownerapp_ids(
+    ownerapp_ids: List[str],
+    *,
+    session: AsyncSession,
+) -> List[AppModelAccessPolicy]:
+    """批量查询多个应用的模型访问策略。
+
+    Args:
+        ownerapp_ids: 应用ID列表。
+        session: 异步数据库会话。
+
+    Returns:
+        存在的策略记录列表；未配置策略的应用不会出现在结果中。
+    """
+    if not ownerapp_ids:
+        return []
+    smts = select(AppModelAccessPolicy).where(
+        AppModelAccessPolicy.ownerapp_id.in_(ownerapp_ids)
+    )
+    result = await session.exec(smts)
+    return list(result.all())
+
+
 async def select_app_model_access_policies(
     ownerapp_id: Optional[str] = None,
     orderby: Optional[str] = None,

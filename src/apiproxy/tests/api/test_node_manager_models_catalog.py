@@ -160,3 +160,126 @@ async def test_models_endpoint_ownerapp_with_policy_intersection(catalog_client)
     assert resp_embed.status_code == 200
     assert resp_embed.json()["total"] == 0
     assert resp_embed.json()["data"] == []
+
+
+@pytest.mark.asyncio
+async def test_models_endpoint_multi_ownerapp_union(catalog_client):
+    """多选应用时返回各应用准入模型的并集，再叠加关键字过滤。"""
+    client, session = catalog_client
+    models, ownerapp_id = await _seed_catalog_data(session)
+    second_ownerapp_id = f"{ownerapp_id}-second"
+
+    # 应用1只准入 gpt，应用2只准入 embeddings
+    session.add(
+        AppModelAccessPolicy(
+            ownerapp_id=ownerapp_id,
+            allowed_models=[models["a_gpt"].model_name],
+        )
+    )
+    session.add(
+        AppModelAccessPolicy(
+            ownerapp_id=second_ownerapp_id,
+            allowed_models=[models["a_embed"].model_name],
+        )
+    )
+    await session.commit()
+    keyword_suffix = models["a_gpt"].model_name.split("gpt-api-")[-1]
+
+    resp = await client.get(
+        "/models",
+        params=[
+            ("ownerapp_id", ownerapp_id),
+            ("ownerapp_id", second_ownerapp_id),
+            ("model_name", f"api-{keyword_suffix}"),
+            ("limit", "100"),
+        ],
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    # 并集：两个节点的同名 gpt + embeddings 共 3 条
+    assert payload["total"] == 3
+    assert {item["id"] for item in payload["data"]} == {
+        str(models["a_gpt"].id),
+        str(models["b_gpt"].id),
+        str(models["a_embed"].id),
+    }
+
+
+@pytest.mark.asyncio
+async def test_models_endpoint_multi_ownerapp_unrestricted_wins(catalog_client):
+    """多选中任一应用无策略（不限制）时，整体不限制返回全部模型。"""
+    client, session = catalog_client
+    models, ownerapp_id = await _seed_catalog_data(session)
+    unrestricted_ownerapp_id = f"{ownerapp_id}-no-policy"
+
+    session.add(
+        AppModelAccessPolicy(
+            ownerapp_id=ownerapp_id,
+            allowed_models=[models["a_gpt"].model_name],
+        )
+    )
+    await session.commit()
+    keyword_suffix = models["a_gpt"].model_name.split("gpt-api-")[-1]
+
+    resp = await client.get(
+        "/models",
+        params=[
+            ("ownerapp_id", ownerapp_id),
+            ("ownerapp_id", unrestricted_ownerapp_id),
+            ("model_name", f"api-{keyword_suffix}"),
+            ("limit", "100"),
+        ],
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["total"] == 3
+
+
+@pytest.mark.asyncio
+async def test_models_endpoint_multi_ownerapp_dedup_and_empty_policy(catalog_client):
+    """重复应用ID应去重；白名单为空的应用视为不限制。"""
+    client, session = catalog_client
+    models, ownerapp_id = await _seed_catalog_data(session)
+    empty_policy_ownerapp_id = f"{ownerapp_id}-empty"
+
+    session.add(
+        AppModelAccessPolicy(
+            ownerapp_id=ownerapp_id,
+            allowed_models=[models["a_gpt"].model_name],
+        )
+    )
+    # 白名单为空列表 → 归一化为不限制
+    session.add(
+        AppModelAccessPolicy(
+            ownerapp_id=empty_policy_ownerapp_id,
+            allowed_models=[],
+        )
+    )
+    await session.commit()
+    keyword_suffix = models["a_gpt"].model_name.split("gpt-api-")[-1]
+
+    # 同一应用重复传参：结果与单选一致（只命中白名单内 gpt）
+    resp_dup = await client.get(
+        "/models",
+        params=[
+            ("ownerapp_id", ownerapp_id),
+            ("ownerapp_id", ownerapp_id),
+            ("model_name", f"api-{keyword_suffix}"),
+            ("limit", "100"),
+        ],
+    )
+    assert resp_dup.status_code == 200
+    assert resp_dup.json()["total"] == 2
+
+    # 加入空白名单应用：整体不限制
+    resp_empty = await client.get(
+        "/models",
+        params=[
+            ("ownerapp_id", ownerapp_id),
+            ("ownerapp_id", empty_policy_ownerapp_id),
+            ("model_name", f"api-{keyword_suffix}"),
+            ("limit", "100"),
+        ],
+    )
+    assert resp_empty.status_code == 200
+    assert resp_empty.json()["total"] == 3
