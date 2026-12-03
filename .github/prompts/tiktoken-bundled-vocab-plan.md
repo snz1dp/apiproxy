@@ -66,8 +66,8 @@ apiproxy 镜像内置全部 tiktoken 词表文件，运行期估算零外网依�
 
 ## 交付链
 
-- apiproxy `pyproject.toml` 版本 1.1.0 → 1.1.1，构建
-  `snz1.cn/taiyiflow/apiproxy:1.1.1`。
+- 镜像版本保持 `1.1.0`（定案不升版本），同名重打
+  `snz1.cn/taiyiflow/apiproxy:1.1.0`。
 - 按介质制作流程重做介质（apiproxy 镜像 tar + manifest 更新）。
 - 安装器无代码改动。
 - 94 不动；现场热更新另行批准。
