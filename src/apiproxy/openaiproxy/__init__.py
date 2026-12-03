@@ -23,3 +23,11 @@
 #            心外无法       法外无心
 #            三宝弟子       三德子宏愿
 # *********************************************/
+
+import os
+from pathlib import Path
+
+# tiktoken 词表随包分发在 openaiproxy/tiktoken/（按官方 blob URL 哈希命名的 6 个文件）。
+# 导入期强制固定缓存目录：缺词表时 tiktoken 会联网下载且无超时，半通网络会永久阻塞
+# 调用方 worker；与 taiyiflow 的离线口径保持一致。
+os.environ["TIKTOKEN_CACHE_DIR"] = str(Path(__file__).parent / "tiktoken")
