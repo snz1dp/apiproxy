@@ -62,6 +62,7 @@ from openaiproxy.services.nodeproxy.service import NodeProxyService, create_erro
 from openaiproxy.utils.viagateway import (
     extract_taiyi_user_identity,
     get_client_real_ip_via_gateway,
+    get_taiyi_session_id,
 )
 
 try:  # pragma: no cover - optional dependency
@@ -663,6 +664,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
     request_label: str,
     unavailable_message: str = '所有可用节点暂时不可用，请稍后重试',
     taiyi_user_identity: Optional[dict] = None,
+    affinity_key: Optional[str] = None,
 ) -> tuple[Optional[Any], Optional[_PreparedProxyAttempt]]:
     """容量耗尽后的三级重试：先同节点换密钥，再换节点，最后返回错误。
 
@@ -733,6 +735,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
             request_protocol=request_protocol,
             allow_cross_protocol=allow_cross_protocol,
             exclude_node_urls=attempted_node_urls,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -841,12 +844,18 @@ async def chat_completions_v1(
     if check_response is not None:
         return check_response
 
+    request_dict = request.model_dump(exclude_none=True)
+    session_id = get_taiyi_session_id(
+        raw_request) if raw_request is not None else None
+    affinity_key = nodeproxy_service.build_affinity_key(
+        request_dict, session_id)
     try:
         node_url = nodeproxy_service.get_node_url(
             request.model,
             model_type,
             request_protocol=ProtocolType.openai,
             allow_cross_protocol=True,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -857,7 +866,6 @@ async def chat_completions_v1(
         return nodeproxy_service.handle_unavailable_model(request.model, model_type)
 
     logger.debug('应用 {} 将请求转发到节点 {}', access_ctx.ownerapp_id, node_url)
-    request_dict = request.model_dump(exclude_none=True)
     extra_parameters = _extract_request_extra_parameters(request)
     request_payload = orjson.dumps(
         request_dict).decode('utf-8', errors='ignore')
@@ -1070,6 +1078,7 @@ async def chat_completions_v1(
                     service_unavailable_builder=_build_openai_service_unavailable_response,
                     request_label='Chat completions 请求',
                     taiyi_user_identity=taiyi_user_identity,
+                    affinity_key=affinity_key,
                 )
                 if error_response is not None:
                     return error_response
@@ -1157,12 +1166,18 @@ async def completions_v1(
     )
     if check_response is not None:
         return check_response
+    request_dict = request.model_dump(exclude_none=True)
+    session_id = get_taiyi_session_id(
+        raw_request) if raw_request is not None else None
+    affinity_key = nodeproxy_service.build_affinity_key(
+        request_dict, session_id)
     try:
         node_url = nodeproxy_service.get_node_url(
             request.model,
             model_type,
             request_protocol=ProtocolType.openai,
             allow_cross_protocol=True,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -1172,7 +1187,6 @@ async def completions_v1(
         return nodeproxy_service.handle_unavailable_model(request.model, model_type)
 
     logger.debug('应用 {} 将请求转发到节点 {}', access_ctx.ownerapp_id, node_url)
-    request_dict = request.model_dump(exclude_none=True)
     extra_parameters = _extract_request_extra_parameters(request)
     request_payload = orjson.dumps(
         request_dict).decode('utf-8', errors='ignore')
@@ -1382,6 +1396,7 @@ async def completions_v1(
                     service_unavailable_builder=_build_openai_service_unavailable_response,
                     request_label='Completions 请求',
                     taiyi_user_identity=taiyi_user_identity,
+                    affinity_key=affinity_key,
                 )
                 if error_response is not None:
                     return error_response

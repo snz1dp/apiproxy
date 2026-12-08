@@ -73,6 +73,9 @@ class DummyCompletionsNodeProxyService:
         )
         return None
 
+    def build_affinity_key(self, request_body, session_id):
+        return None
+
     def get_node_url(
         self,
         model_name: str,
@@ -81,6 +84,7 @@ class DummyCompletionsNodeProxyService:
         request_protocol: ProtocolType = ProtocolType.openai,
         allow_cross_protocol: bool = False,
         exclude_node_urls: Optional[set[str]] = None,
+        affinity_key: Optional[str] = None,
     ) -> Optional[str]:
         self.get_node_url_calls.append(
             {
@@ -89,6 +93,7 @@ class DummyCompletionsNodeProxyService:
                 'request_protocol': request_protocol,
                 'allow_cross_protocol': allow_cross_protocol,
                 'exclude_node_urls': set(exclude_node_urls or ()),
+                'affinity_key': affinity_key,
             }
         )
         if self.get_node_url_results:

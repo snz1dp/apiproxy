@@ -71,6 +71,9 @@ class DummyNodeProxyService:
             )
         return None
 
+    def build_affinity_key(self, request_body, session_id):
+        return None
+
     def get_node_url(
         self,
         model_name: str,
@@ -78,8 +81,9 @@ class DummyNodeProxyService:
         *,
         request_protocol: ProtocolType = ProtocolType.openai,
         allow_cross_protocol: bool = False,
+        affinity_key: Optional[str] = None,
     ) -> str:
-        del model_name, model_type, request_protocol, allow_cross_protocol
+        del model_name, model_type, request_protocol, allow_cross_protocol, affinity_key
         return 'http://node.example.com'
 
     def pre_call(self, *args, **kwargs):

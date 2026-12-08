@@ -42,7 +42,10 @@ from openaiproxy.services.nodeproxy.exceptions import (
     NodeModelQuotaExceeded,
 )
 from openaiproxy.services.nodeproxy.service import NodeProxyService
-from openaiproxy.utils.viagateway import get_client_real_ip_via_gateway
+from openaiproxy.utils.viagateway import (
+    get_client_real_ip_via_gateway,
+    get_taiyi_session_id,
+)
 
 router = APIRouter(tags=['Anthropic兼容接口'])
 
@@ -205,6 +208,7 @@ def _retry_anthropic_backend_after_capacity_exhausted(
     attempted_node_urls: set[str],
     payload: Dict[str, Any],
     request_label: str,
+    affinity_key: Optional[str] = None,
 ) -> tuple[Optional[JSONResponse], Optional[tuple[str, Optional[str], ProtocolType, Optional[str]]]]:
     """Mark the current Anthropic backend unavailable and select the next node.
 
@@ -237,6 +241,7 @@ def _retry_anthropic_backend_after_capacity_exhausted(
             request_protocol=ProtocolType.anthropic,
             allow_cross_protocol=True,
             exclude_node_urls=attempted_node_urls,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -283,12 +288,17 @@ async def anthropic_messages(
     if check_response is not None:
         return _translate_model_check_response(check_response)
 
+    session_id = get_taiyi_session_id(
+        raw_request) if raw_request is not None else None
+    affinity_key = nodeproxy_service.build_affinity_key(
+        request_payload, session_id)
     try:
         node_url = nodeproxy_service.get_node_url(
             model_name,
             model_type,
             request_protocol=ProtocolType.anthropic,
             allow_cross_protocol=True,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -496,6 +506,7 @@ async def anthropic_messages(
                 quota_error_builder=_build_anthropic_rate_limit_response,
                 service_unavailable_builder=_build_anthropic_service_unavailable_response,
                 request_label='Anthropic messages 请求',
+                affinity_key=affinity_key,
             )
             if error_response is not None:
                 return error_response
@@ -526,6 +537,7 @@ async def anthropic_messages(
 @router.post('/messages/count_tokens')
 async def anthropic_count_tokens(
     request_payload: Dict[str, Any],
+    raw_request: Request = None,
     nodeproxy_service: NodeProxyService = Depends(get_node_proxy_service),
     access_ctx: AccessKeyContext = Depends(check_access_key),
 ):
@@ -533,6 +545,10 @@ async def anthropic_count_tokens(
     model_name = request_payload.get('model')
     if not isinstance(model_name, str) or not model_name.strip():
         return _anthropic_error_response(int(HTTPStatus.BAD_REQUEST), 'model is required')
+    session_id = get_taiyi_session_id(
+        raw_request) if raw_request is not None else None
+    affinity_key = nodeproxy_service.build_affinity_key(
+        request_payload, session_id)
     check_response = await _check_anthropic_model_request(
         nodeproxy_service=nodeproxy_service,
         access_ctx=access_ctx,
@@ -546,6 +562,7 @@ async def anthropic_count_tokens(
             ModelType.chat.value,
             request_protocol=ProtocolType.anthropic,
             allow_cross_protocol=True,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -578,6 +595,7 @@ async def anthropic_count_tokens(
             attempted_node_urls=attempted_node_urls,
             payload=payload,
             request_label='Anthropic count_tokens 请求',
+            affinity_key=affinity_key,
         )
         if error_response is not None:
             return error_response
@@ -588,6 +606,7 @@ async def anthropic_count_tokens(
 @router.post('/messages/batches')
 async def anthropic_create_message_batch(
     request_payload: Dict[str, Any],
+    raw_request: Request = None,
     nodeproxy_service: NodeProxyService = Depends(get_node_proxy_service),
     access_ctx: AccessKeyContext = Depends(check_access_key),
 ):
@@ -604,6 +623,9 @@ async def anthropic_create_message_batch(
     if not isinstance(model_name, str) or not model_name.strip():
         return _anthropic_error_response(int(HTTPStatus.BAD_REQUEST), 'batch request params.model is required')
 
+    session_id = get_taiyi_session_id(
+        raw_request) if raw_request is not None else None
+    affinity_key = nodeproxy_service.build_affinity_key(params, session_id)
     check_response = await _check_anthropic_model_request(
         nodeproxy_service=nodeproxy_service,
         access_ctx=access_ctx,
@@ -618,6 +640,7 @@ async def anthropic_create_message_batch(
             ModelType.chat.value,
             request_protocol=ProtocolType.anthropic,
             allow_cross_protocol=True,
+            affinity_key=affinity_key,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -664,6 +687,7 @@ async def anthropic_create_message_batch(
             attempted_node_urls=attempted_node_urls,
             payload=payload,
             request_label='Anthropic batch 创建请求',
+            affinity_key=affinity_key,
         )
         if error_response is not None:
             return error_response
@@ -697,6 +721,7 @@ async def anthropic_create_message_batch(
                         attempted_node_urls=attempted_node_urls,
                         payload=anthropic_payload,
                         request_label='Anthropic batch 子请求',
+                        affinity_key=affinity_key,
                     )
                     if error_response is not None:
                         return error_response
@@ -726,6 +751,7 @@ async def anthropic_create_message_batch(
                         attempted_node_urls=attempted_node_urls,
                         payload=openai_payload,
                         request_label='Anthropic batch 子请求',
+                        affinity_key=affinity_key,
                     )
                     if error_response is not None:
                         return error_response

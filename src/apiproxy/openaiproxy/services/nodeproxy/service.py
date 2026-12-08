@@ -119,6 +119,10 @@ from openaiproxy.services.database.models.proxy.utils import (
     select_stale_proxy_node_status,
 )
 from openaiproxy.services.nodeproxy.schemas import ErrorResponse
+from openaiproxy.services.nodeproxy.affinity import (
+    compute_affinity_key,
+    consistent_hash_select,
+)
 from openaiproxy.services.nodeproxy.constants import (
     API_READ_TIMEOUT, LATENCY_DEQUE_LEN,
     ErrorCodes, Strategy, err_msg
@@ -2224,6 +2228,18 @@ class NodeProxyService(Service):
 
         return noderet
 
+    def build_affinity_key(
+        self,
+        request_body: Optional[dict],
+        session_id: Optional[str],
+    ) -> Optional[str]:
+        """按设置从原始请求体和会话标识计算亲和键，亲和关闭时返回 None。"""
+        settings = getattr(getattr(self, '_settings_service', None), 'settings', None)
+        if not getattr(settings, 'affinity_routing_enabled', False):
+            return None
+        prefix_length = int(getattr(settings, 'affinity_prefix_length', 256))
+        return compute_affinity_key(request_body, session_id, prefix_length)
+
     def get_node_url(
         self,
         model_name: str,
@@ -2232,6 +2248,7 @@ class NodeProxyService(Service):
         request_protocol: ProtocolType = ProtocolType.openai,
         allow_cross_protocol: bool = False,
         exclude_node_urls: Optional[set[str]] = None,
+        affinity_key: Optional[str] = None,
     ):
         """Select a node that can serve the requested model and type.
 
@@ -2239,6 +2256,8 @@ class NodeProxyService(Service):
             model_name (str): Model identifier requested by the client.
             model_type (Optional[str]): Optional model type hint (e.g. ``chat``).
             exclude_node_urls (Optional[set[str]]): Nodes that have already been attempted.
+            affinity_key (Optional[str]): 亲和键；亲和开启时优先按一致性哈希
+                选节点，命中节点排队超过阈值时回退现有调度策略。
 
         Returns:
             Optional[str]: The selected node URL, or ``None`` if unavailable.
@@ -2340,6 +2359,26 @@ class NodeProxyService(Service):
                         np.mean(np.array(node_status.latency)))
                 else:
                     target_latency_map[node_url] = float('inf')
+
+            if affinity_key:
+                settings = getattr(
+                    getattr(self, '_settings_service', None), 'settings', None)
+                if getattr(settings, 'affinity_routing_enabled', False):
+                    candidate_urls = [
+                        url for url, _ in preferred_with_speed] + preferred_without_speed
+                    if not candidate_urls:
+                        candidate_urls = [
+                            url for url, _ in fallback_with_speed] + fallback_without_speed
+                    if candidate_urls:
+                        affinity_url = consistent_hash_select(
+                            affinity_key, candidate_urls)
+                        affinity_status = self.nodes.get(affinity_url)
+                        unfinished = int(
+                            affinity_status.unfinished) if affinity_status else 0
+                        threshold = int(getattr(
+                            settings, 'affinity_queue_threshold', 8))
+                        if unfinished <= threshold:
+                            return affinity_url
 
             selected_node_url = _select_candidate(
                 preferred_with_speed,
