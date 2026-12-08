@@ -82,8 +82,9 @@ class DummyNodeProxyService:
         request_protocol: ProtocolType = ProtocolType.openai,
         allow_cross_protocol: bool = False,
         affinity_key: Optional[str] = None,
+        affinity_report: Optional[dict] = None,
     ) -> str:
-        del model_name, model_type, request_protocol, allow_cross_protocol, affinity_key
+        del model_name, model_type, request_protocol, allow_cross_protocol, affinity_key, affinity_report
         return 'http://node.example.com'
 
     def pre_call(self, *args, **kwargs):

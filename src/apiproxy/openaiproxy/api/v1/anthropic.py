@@ -17,7 +17,9 @@ from fastapi.responses import JSONResponse
 from openaiproxy.api.schemas import DisconnectHandlerStreamingResponse
 from openaiproxy.api.utils import AccessKeyContext, check_access_key
 from openaiproxy.api.v1.completions import (
+    _apply_affinity_to_context,
     _apply_backend_error_info,
+    _apply_payload_cached_tokens,
     _apply_usage_to_context,
     _build_backend_json_response,
     _prepare_proxy_attempt,
@@ -38,6 +40,7 @@ from openaiproxy.logging import logger
 from openaiproxy.services.database.models.node.model import ModelType, ProtocolType
 from openaiproxy.services.database.models.proxy.model import RequestAction
 from openaiproxy.services.deps import get_node_proxy_service
+from openaiproxy.services.nodeproxy.affinity import compute_prefix_fingerprint
 from openaiproxy.services.nodeproxy.exceptions import (
     NodeModelQuotaExceeded,
 )
@@ -292,6 +295,8 @@ async def anthropic_messages(
         raw_request) if raw_request is not None else None
     affinity_key = nodeproxy_service.build_affinity_key(
         request_payload, session_id)
+    prefix_fingerprint = compute_prefix_fingerprint(request_payload)
+    affinity_report: dict = {}
     try:
         node_url = nodeproxy_service.get_node_url(
             model_name,
@@ -299,6 +304,7 @@ async def anthropic_messages(
             request_protocol=ProtocolType.anthropic,
             allow_cross_protocol=True,
             affinity_key=affinity_key,
+            affinity_report=affinity_report,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -336,6 +342,12 @@ async def anthropic_messages(
     if error_response is not None:
         return error_response
     assert attempt is not None
+    _apply_affinity_to_context(
+        attempt.request_ctx,
+        prefix_fingerprint=prefix_fingerprint,
+        affinity_key=affinity_key,
+        affinity_report=affinity_report,
+    )
 
     backend_request = (
         anthropic_messages_to_openai_request(request_payload)
@@ -420,6 +432,8 @@ async def anthropic_messages(
                             if isinstance(usage_payload, dict):
                                 _apply_usage_to_context(
                                     attempt.request_ctx, usage_payload)
+                            _apply_payload_cached_tokens(
+                                attempt.request_ctx, payload_obj)
                             message, stack = _extract_backend_error(
                                 payload_obj)
                             _merge_error_info(backend_error, message, stack)
@@ -507,6 +521,8 @@ async def anthropic_messages(
                 service_unavailable_builder=_build_anthropic_service_unavailable_response,
                 request_label='Anthropic messages 请求',
                 affinity_key=affinity_key,
+                prefix_fingerprint=prefix_fingerprint,
+                affinity_report=affinity_report,
             )
             if error_response is not None:
                 return error_response
@@ -524,6 +540,7 @@ async def anthropic_messages(
         usage = payload.get('usage') if isinstance(payload, dict) else None
         if isinstance(usage, dict):
             _apply_usage_to_context(attempt.request_ctx, usage)
+        _apply_payload_cached_tokens(attempt.request_ctx, payload)
         _finalize_token_counts(
             request_ctx=attempt.request_ctx,
             prompt_estimate=prompt_token_estimate,

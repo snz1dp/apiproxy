@@ -96,6 +96,54 @@ def _hash_int(value: str) -> int:
     return int.from_bytes(hashlib.md5(value.encode('utf-8')).digest()[:8], 'big')
 
 
+def affinity_key_hash(affinity_key: Optional[str]) -> Optional[str]:
+    """亲和键的短哈希，用于请求日志，不记录亲和键原文。"""
+    if not affinity_key:
+        return None
+    return hashlib.sha256(affinity_key.encode('utf-8')).hexdigest()[:16]
+
+
+def compute_prefix_fingerprint(request_body: Optional[dict]) -> Optional[str]:
+    """前缀指纹：系统提示词、工具定义、除最后一条以外的消息的哈希。
+
+    仅最后一条消息变化时指纹不变；用于区分"没有路由回原节点"和
+    "前缀本身变了"两种未命中。三部分都没有时返回 None。
+    """
+    if not isinstance(request_body, dict):
+        return None
+
+    system: Any = request_body.get('system')
+    if system is None:
+        instructions = request_body.get('instructions')
+        if isinstance(instructions, str) and instructions:
+            system = instructions
+    if system is None:
+        messages = request_body.get('messages')
+        if isinstance(messages, list):
+            for message in messages:
+                if isinstance(message, dict) and message.get('role') in ('system', 'developer'):
+                    system = message.get('content')
+                    break
+
+    messages = request_body.get('messages')
+    if isinstance(messages, list):
+        history: Any = messages[:-1]
+    else:
+        input_value = request_body.get('input')
+        history = input_value[:-1] if isinstance(input_value, list) else []
+
+    tools = request_body.get('tools')
+    if system is None and not tools and not history:
+        return None
+
+    serialized = orjson.dumps(
+        {'system': system, 'tools': tools, 'history': history},
+        option=orjson.OPT_SORT_KEYS,
+        default=str,
+    )
+    return hashlib.sha256(serialized).hexdigest()[:32]
+
+
 def consistent_hash_select(affinity_key: str, node_urls: list[str]) -> Optional[str]:
     """在候选节点中按一致性哈希选出亲和键对应的节点。
 

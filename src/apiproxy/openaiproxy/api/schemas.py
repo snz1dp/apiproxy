@@ -908,6 +908,36 @@ class ModelServiceRequestLogResponse(BaseModel):
     run_id: Optional[str] = None
     request_id: Optional[str] = None
     node_api_key_id: Optional[UUID]
+    prefix_fingerprint: Optional[str] = None
+    affinity_key_hash: Optional[str] = None
+    affinity_result: Optional[str] = None
+
+    @field_validator('cached_tokens', mode='before')
+    @classmethod
+    def _cached_tokens_none_to_zero(cls, value):
+        # 库内 NULL 表示后端未上报，对外响应保持 int 口径
+        return 0 if value is None else value
+
+
+class CacheHitStatsItem(BaseModel):
+    """缓存命中率聚合项（按应用/节点/亲和键）。"""
+
+    group_key: Optional[str]
+    request_count: int
+    cached_tokens: int
+    request_tokens: int
+    hit_rate: float
+
+
+class CacheHitStatsResponse(BaseModel):
+    """缓存命中率统计响应参数。
+
+    口径：仅统计后端上报了缓存命中数的请求，
+    hit_rate = sum(cached_tokens) / sum(request_tokens)。
+    """
+
+    group_by: str
+    items: list[CacheHitStatsItem]
 
 
 class AppMonthlyModelUsageResponse(BaseModel):

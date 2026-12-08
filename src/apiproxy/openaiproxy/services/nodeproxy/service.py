@@ -343,6 +343,9 @@ class _RequestContext:
     request_id: Optional[str] = None
     app_sticky: Optional[str] = None
     request_trace_id: Optional[str] = None
+    prefix_fingerprint: Optional[str] = None
+    affinity_key_hash: Optional[str] = None
+    affinity_result: Optional[str] = None
 
 
 @dataclass
@@ -2249,6 +2252,7 @@ class NodeProxyService(Service):
         allow_cross_protocol: bool = False,
         exclude_node_urls: Optional[set[str]] = None,
         affinity_key: Optional[str] = None,
+        affinity_report: Optional[dict] = None,
     ):
         """Select a node that can serve the requested model and type.
 
@@ -2360,16 +2364,21 @@ class NodeProxyService(Service):
                 else:
                     target_latency_map[node_url] = float('inf')
 
+            affinity_result = 'no_affinity_key'
             if affinity_key:
                 settings = getattr(
                     getattr(self, '_settings_service', None), 'settings', None)
-                if getattr(settings, 'affinity_routing_enabled', False):
+                if not getattr(settings, 'affinity_routing_enabled', False):
+                    affinity_result = 'disabled'
+                else:
                     candidate_urls = [
                         url for url, _ in preferred_with_speed] + preferred_without_speed
                     if not candidate_urls:
                         candidate_urls = [
                             url for url, _ in fallback_with_speed] + fallback_without_speed
-                    if candidate_urls:
+                    if not candidate_urls:
+                        affinity_result = 'no_candidate'
+                    else:
                         affinity_url = consistent_hash_select(
                             affinity_key, candidate_urls)
                         affinity_status = self.nodes.get(affinity_url)
@@ -2378,7 +2387,12 @@ class NodeProxyService(Service):
                         threshold = int(getattr(
                             settings, 'affinity_queue_threshold', 8))
                         if unfinished <= threshold:
+                            if affinity_report is not None:
+                                affinity_report['result'] = 'enabled'
                             return affinity_url
+                        affinity_result = 'queue_fallback'
+            if affinity_report is not None:
+                affinity_report['result'] = affinity_result
 
             selected_node_url = _select_candidate(
                 preferred_with_speed,
@@ -3436,7 +3450,7 @@ class NodeProxyService(Service):
                 request_tokens=int(context.request_tokens or 0),
                 response_tokens=0,
                 total_tokens=self._resolve_total_tokens(context),
-                cached_tokens=int(context.cached_tokens or 0),
+                cached_tokens=context.cached_tokens,
                 stream=context.stream,
                 error=context.error,
                 error_message=context.error_message,
@@ -3452,6 +3466,9 @@ class NodeProxyService(Service):
                 session_id=context.session_id,
                 run_id=context.run_id,
                 request_id=context.request_id,
+                prefix_fingerprint=context.prefix_fingerprint,
+                affinity_key_hash=context.affinity_key_hash,
+                affinity_result=context.affinity_result,
             )
             return log_entry.id
 
@@ -3520,7 +3537,7 @@ class NodeProxyService(Service):
                     request_tokens=int(context.request_tokens or 0),
                     response_tokens=int(context.response_tokens or 0),
                     total_tokens=self._resolve_total_tokens(context),
-                    cached_tokens=int(context.cached_tokens or 0),
+                    cached_tokens=context.cached_tokens,
                     stream=context.stream,
                     error=context.error,
                     error_message=context.error_message,
@@ -3536,6 +3553,9 @@ class NodeProxyService(Service):
                     session_id=context.session_id,
                     run_id=context.run_id,
                     request_id=context.request_id,
+                    prefix_fingerprint=context.prefix_fingerprint,
+                    affinity_key_hash=context.affinity_key_hash,
+                    affinity_result=context.affinity_result,
                 )
             else:
                 await update_proxy_node_status_log_entry(
@@ -3547,7 +3567,7 @@ class NodeProxyService(Service):
                     request_tokens=int(context.request_tokens or 0),
                     response_tokens=int(context.response_tokens or 0),
                     total_tokens=self._resolve_total_tokens(context),
-                    cached_tokens=int(context.cached_tokens or 0),
+                    cached_tokens=context.cached_tokens,
                     error=context.error,
                     error_message=context.error_message,
                     error_stack=context.error_stack,

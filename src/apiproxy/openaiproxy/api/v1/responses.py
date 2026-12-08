@@ -12,7 +12,9 @@ from fastapi import APIRouter, Depends, Request
 from openaiproxy.api.schemas import DisconnectHandlerStreamingResponse, ResponsesRequest
 from openaiproxy.api.utils import AccessKeyContext, check_access_key
 from openaiproxy.api.v1.completions import (
+    _apply_affinity_to_context,
     _apply_backend_error_info,
+    _apply_payload_cached_tokens,
     _apply_usage_to_context,
     _build_backend_json_response,
     _estimate_tokens,
@@ -35,6 +37,7 @@ from openaiproxy.services.nodeproxy.exceptions import (
     NodeModelQuotaExceeded,
 )
 from openaiproxy.services.nodeproxy.service import NodeProxyService, create_error_response
+from openaiproxy.services.nodeproxy.affinity import compute_prefix_fingerprint
 from openaiproxy.utils.viagateway import (
     extract_taiyi_user_identity,
     get_client_real_ip_via_gateway,
@@ -118,6 +121,9 @@ def _apply_responses_usage_to_context(request_ctx: Any, payload: Any) -> None:
         response_usage = response_obj.get('usage')
         if isinstance(response_usage, dict):
             _apply_usage_to_context(request_ctx, response_usage)
+        _apply_payload_cached_tokens(request_ctx, response_obj)
+
+    _apply_payload_cached_tokens(request_ctx, payload)
 
 
 def _extract_responses_error(payload: Any) -> tuple[Optional[str], Optional[str]]:
@@ -158,6 +164,8 @@ async def responses_v1(
         raw_request) if raw_request is not None else None
     affinity_key = nodeproxy_service.build_affinity_key(
         request_dict, session_id)
+    prefix_fingerprint = compute_prefix_fingerprint(request_dict)
+    affinity_report: dict = {}
     try:
         node_url = nodeproxy_service.get_node_url(
             request.model,
@@ -165,6 +173,7 @@ async def responses_v1(
             request_protocol=ProtocolType.openai,
             allow_cross_protocol=False,
             affinity_key=affinity_key,
+            affinity_report=affinity_report,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -197,6 +206,12 @@ async def responses_v1(
             client_ip=client_ip,
             api_key_id=access_ctx.api_key_id,
             taiyi_user_identity=taiyi_user_identity,
+        )
+        _apply_affinity_to_context(
+            request_ctx,
+            prefix_fingerprint=prefix_fingerprint,
+            affinity_key=affinity_key,
+            affinity_report=affinity_report,
         )
     except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
         message = str(exc) or '配额已耗尽'
@@ -390,6 +405,12 @@ async def responses_v1(
                         attempted_api_key_ids=attempted_api_key_ids,
                         taiyi_user_identity=taiyi_user_identity,
                     )
+                    _apply_affinity_to_context(
+                        request_ctx,
+                        prefix_fingerprint=prefix_fingerprint,
+                        affinity_key=affinity_key,
+                        affinity_report=affinity_report,
+                    )
                 except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
                     message = str(exc) or '配额已耗尽'
                     logger.warning('配额不足: {}', message)
@@ -420,6 +441,7 @@ async def responses_v1(
                     allow_cross_protocol=False,
                     exclude_node_urls=attempted_node_urls,
                     affinity_key=affinity_key,
+                    affinity_report=affinity_report,
                 )
             except NodeModelQuotaExceeded as exc:
                 message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -451,6 +473,12 @@ async def responses_v1(
                     client_ip=client_ip,
                     api_key_id=access_ctx.api_key_id,
                     taiyi_user_identity=taiyi_user_identity,
+                )
+                _apply_affinity_to_context(
+                    request_ctx,
+                    prefix_fingerprint=prefix_fingerprint,
+                    affinity_key=affinity_key,
+                    affinity_report=affinity_report,
                 )
             except (NodeModelQuotaExceeded, ApiKeyQuotaExceeded, AppQuotaExceeded) as exc:
                 message = str(exc) or '配额已耗尽'

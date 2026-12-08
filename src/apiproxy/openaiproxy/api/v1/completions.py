@@ -51,6 +51,10 @@ from openaiproxy.logging import logger
 from openaiproxy.services.database.models.proxy.model import RequestAction
 from openaiproxy.services.deps import get_node_proxy_service
 from openaiproxy.services.database.models.node.model import ModelType, ProtocolType
+from openaiproxy.services.nodeproxy.affinity import (
+    affinity_key_hash,
+    compute_prefix_fingerprint,
+)
 from openaiproxy.services.nodeproxy.constants import ErrorCodes
 from openaiproxy.services.nodeproxy.exceptions import (
     ApiKeyQuotaExceeded,
@@ -438,12 +442,71 @@ def _safe_int(value: Any) -> Optional[int]:
     return converted
 
 
+def _extract_usage_cached_tokens(usage: Dict[str, Any]) -> Optional[int]:
+    """从 usage 中依次识别多种后端的缓存命中量字段。"""
+    for key in ('cache_read_input_tokens', 'prompt_cache_hit_tokens'):
+        value = _safe_int(usage.get(key))
+        if value is not None:
+            return value
+    prompt_details = usage.get('prompt_tokens_details')
+    if isinstance(prompt_details, dict):
+        value = _safe_int(prompt_details.get('cached_tokens'))
+        if value is not None:
+            return value
+    return None
+
+
+def extract_cached_tokens(payload: Any) -> Optional[int]:
+    """从响应 payload 中提取缓存命中量。
+
+    依次识别 timings.cache_n（llama.cpp）、usage.cache_read_input_tokens
+    （Anthropic）、usage.prompt_cache_hit_tokens（DeepSeek）、
+    usage.prompt_tokens_details.cached_tokens（OpenAI）。
+    后端未返回命中量时返回 None。
+    """
+    if not isinstance(payload, dict):
+        return None
+    timings = payload.get('timings')
+    if isinstance(timings, dict):
+        value = _safe_int(timings.get('cache_n'))
+        if value is not None:
+            return value
+    usage = payload.get('usage')
+    if isinstance(usage, dict):
+        return _extract_usage_cached_tokens(usage)
+    return None
+
+
+def _apply_payload_cached_tokens(request_ctx: Any, payload: Any) -> None:
+    cached_tokens = extract_cached_tokens(payload)
+    if cached_tokens is not None:
+        request_ctx.cached_tokens = cached_tokens
+
+
+def _apply_affinity_to_context(
+    request_ctx: Any,
+    *,
+    prefix_fingerprint: Optional[str],
+    affinity_key: Optional[str],
+    affinity_report: Optional[dict],
+) -> None:
+    """把前缀指纹、亲和键哈希与亲和结果写入请求上下文（供请求日志记录）。"""
+    if request_ctx is None:
+        return
+    request_ctx.prefix_fingerprint = prefix_fingerprint
+    request_ctx.affinity_key_hash = affinity_key_hash(affinity_key)
+    request_ctx.affinity_result = (affinity_report or {}).get('result')
+
+
 def _apply_usage_to_context(request_ctx: Any, usage: Dict[str, Any]) -> None:
     """从上游 API 响应的 usage 字段中解析 token 用量并写入请求上下文。
 
     处理规则：
-    - prompt_tokens / input_tokens → request_tokens（保持原值，不扣减 cached_tokens）
-    - cached_tokens 独立存储到 request_ctx.cached_tokens
+    - prompt_tokens / input_tokens → request_tokens；Anthropic 格式的
+      input_tokens 不含缓存读写部分，需加上 cache_read_input_tokens 与
+      cache_creation_input_tokens 才是输入总量
+    - 缓存命中量兼容多种格式，独立存储到 request_ctx.cached_tokens，
+      后端报告 0 也记录（区别于未报告的 None）
     - completion_tokens / output_tokens → response_tokens（追加 reasoning_tokens）
     - total_tokens 始终通过 request_tokens + response_tokens 计算，不再取上游值
 
@@ -458,13 +521,14 @@ def _apply_usage_to_context(request_ctx: Any, usage: Dict[str, Any]) -> None:
     prompt_value = _safe_int(usage.get('prompt_tokens'))
     if prompt_value is None:
         prompt_value = _safe_int(usage.get('input_tokens'))
-    # 提取 cached_tokens 但不从 prompt 中扣减，独立存储
-    prompt_details = usage.get('prompt_tokens_details') if isinstance(
-        usage.get('prompt_tokens_details'), dict) else None
-    if prompt_details is not None and prompt_value is not None:
-        cached_tokens = _safe_int(prompt_details.get('cached_tokens'))
-        if cached_tokens is not None and cached_tokens > 0:
-            request_ctx.cached_tokens = cached_tokens
+        if prompt_value is not None:
+            for key in ('cache_read_input_tokens', 'cache_creation_input_tokens'):
+                cache_value = _safe_int(usage.get(key))
+                if cache_value is not None and cache_value > 0:
+                    prompt_value += cache_value
+    cached_tokens = _extract_usage_cached_tokens(usage)
+    if cached_tokens is not None:
+        request_ctx.cached_tokens = cached_tokens
     if prompt_value is not None and prompt_value >= 0:
         request_ctx.request_tokens = prompt_value
 
@@ -665,6 +729,8 @@ def _retry_proxy_attempt_after_capacity_exhausted(
     unavailable_message: str = '所有可用节点暂时不可用，请稍后重试',
     taiyi_user_identity: Optional[dict] = None,
     affinity_key: Optional[str] = None,
+    prefix_fingerprint: Optional[str] = None,
+    affinity_report: Optional[dict] = None,
 ) -> tuple[Optional[Any], Optional[_PreparedProxyAttempt]]:
     """容量耗尽后的三级重试：先同节点换密钥，再换节点，最后返回错误。
 
@@ -704,7 +770,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
                 request_label, current_attempt.node_url,
                 len(attempted_api_key_ids),
             )
-            return _prepare_proxy_attempt(
+            error_response, next_attempt = _prepare_proxy_attempt(
                 nodeproxy_service=nodeproxy_service,
                 node_url=current_attempt.node_url,
                 model_name=model_name,
@@ -725,6 +791,14 @@ def _retry_proxy_attempt_after_capacity_exhausted(
                 node_excluded_api_key_ids=attempted_api_key_ids,
                 taiyi_user_identity=taiyi_user_identity,
             )
+            if next_attempt is not None:
+                _apply_affinity_to_context(
+                    next_attempt.request_ctx,
+                    prefix_fingerprint=prefix_fingerprint,
+                    affinity_key=affinity_key,
+                    affinity_report=affinity_report,
+                )
+            return error_response, next_attempt
 
     # 层级2：同节点密钥耗尽，切换节点
     attempted_node_urls.add(current_attempt.node_url)
@@ -736,6 +810,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
             allow_cross_protocol=allow_cross_protocol,
             exclude_node_urls=attempted_node_urls,
             affinity_key=affinity_key,
+            affinity_report=affinity_report,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -747,7 +822,7 @@ def _retry_proxy_attempt_after_capacity_exhausted(
 
     logger.warning('{}命中后端容量限制，切换节点 {} -> {}', request_label,
                    current_attempt.node_url, next_node_url)
-    return _prepare_proxy_attempt(
+    error_response, next_attempt = _prepare_proxy_attempt(
         nodeproxy_service=nodeproxy_service,
         node_url=next_node_url,
         model_name=model_name,
@@ -766,6 +841,14 @@ def _retry_proxy_attempt_after_capacity_exhausted(
         service_unavailable_builder=service_unavailable_builder,
         taiyi_user_identity=taiyi_user_identity,
     )
+    if next_attempt is not None:
+        _apply_affinity_to_context(
+            next_attempt.request_ctx,
+            prefix_fingerprint=prefix_fingerprint,
+            affinity_key=affinity_key,
+            affinity_report=affinity_report,
+        )
+    return error_response, next_attempt
 
 
 router = APIRouter(tags=["OpenAI兼容接口"])
@@ -849,6 +932,8 @@ async def chat_completions_v1(
         raw_request) if raw_request is not None else None
     affinity_key = nodeproxy_service.build_affinity_key(
         request_dict, session_id)
+    prefix_fingerprint = compute_prefix_fingerprint(request_dict)
+    affinity_report: dict = {}
     try:
         node_url = nodeproxy_service.get_node_url(
             request.model,
@@ -856,6 +941,7 @@ async def chat_completions_v1(
             request_protocol=ProtocolType.openai,
             allow_cross_protocol=True,
             affinity_key=affinity_key,
+            affinity_report=affinity_report,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -895,6 +981,12 @@ async def chat_completions_v1(
     if error_response is not None:
         return error_response
     assert attempt is not None
+    _apply_affinity_to_context(
+        attempt.request_ctx,
+        prefix_fingerprint=prefix_fingerprint,
+        affinity_key=affinity_key,
+        affinity_report=affinity_report,
+    )
 
     backend_request = (
         openai_chat_request_to_anthropic_request(request_dict)
@@ -980,6 +1072,8 @@ async def chat_completions_v1(
                                     if isinstance(usage_payload, dict):
                                         _apply_usage_to_context(
                                             attempt.request_ctx, usage_payload)
+                                    _apply_payload_cached_tokens(
+                                        attempt.request_ctx, payload_obj)
                                 message, stack = _extract_backend_error(
                                     payload_obj)
                                 _merge_error_info(
@@ -1079,6 +1173,8 @@ async def chat_completions_v1(
                     request_label='Chat completions 请求',
                     taiyi_user_identity=taiyi_user_identity,
                     affinity_key=affinity_key,
+                    prefix_fingerprint=prefix_fingerprint,
+                    affinity_report=affinity_report,
                 )
                 if error_response is not None:
                     return error_response
@@ -1101,6 +1197,7 @@ async def chat_completions_v1(
             if isinstance(payload, dict):
                 if usage is None:
                     _apply_usage_to_context(attempt.request_ctx, payload)
+                _apply_payload_cached_tokens(attempt.request_ctx, payload)
                 completion_segments: List[str] = []
                 _append_response_text(
                     payload, completion_segments, is_chat=True)
@@ -1171,6 +1268,8 @@ async def completions_v1(
         raw_request) if raw_request is not None else None
     affinity_key = nodeproxy_service.build_affinity_key(
         request_dict, session_id)
+    prefix_fingerprint = compute_prefix_fingerprint(request_dict)
+    affinity_report: dict = {}
     try:
         node_url = nodeproxy_service.get_node_url(
             request.model,
@@ -1178,6 +1277,7 @@ async def completions_v1(
             request_protocol=ProtocolType.openai,
             allow_cross_protocol=True,
             affinity_key=affinity_key,
+            affinity_report=affinity_report,
         )
     except NodeModelQuotaExceeded as exc:
         message = exc.detail or str(exc) or '模型配额已耗尽'
@@ -1216,6 +1316,12 @@ async def completions_v1(
     if error_response is not None:
         return error_response
     assert attempt is not None
+    _apply_affinity_to_context(
+        attempt.request_ctx,
+        prefix_fingerprint=prefix_fingerprint,
+        affinity_key=affinity_key,
+        affinity_report=affinity_report,
+    )
 
     backend_request = (
         openai_completion_request_to_anthropic_request(request_dict)
@@ -1301,6 +1407,8 @@ async def completions_v1(
                                     if isinstance(usage_payload, dict):
                                         _apply_usage_to_context(
                                             attempt.request_ctx, usage_payload)
+                                    _apply_payload_cached_tokens(
+                                        attempt.request_ctx, payload_obj)
                                 message, stack = _extract_backend_error(
                                     payload_obj)
                                 _merge_error_info(
@@ -1397,6 +1505,8 @@ async def completions_v1(
                     request_label='Completions 请求',
                     taiyi_user_identity=taiyi_user_identity,
                     affinity_key=affinity_key,
+                    prefix_fingerprint=prefix_fingerprint,
+                    affinity_report=affinity_report,
                 )
                 if error_response is not None:
                     return error_response
@@ -1419,6 +1529,7 @@ async def completions_v1(
             if isinstance(payload, dict):
                 if usage is None:
                     _apply_usage_to_context(attempt.request_ctx, payload)
+                _apply_payload_cached_tokens(attempt.request_ctx, payload)
                 completion_segments: List[str] = []
                 _append_response_text(
                     payload, completion_segments, is_chat=False)

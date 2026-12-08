@@ -87,6 +87,7 @@ class DummyAnthropicNodeProxyService:
         allow_cross_protocol: bool = False,
         exclude_node_urls: Optional[set[str]] = None,
         affinity_key: Optional[str] = None,
+        affinity_report: Optional[dict] = None,
     ) -> Optional[str]:
         self.get_node_url_calls.append(
             {
