@@ -959,6 +959,7 @@ class NodeProxyService(Service):
                         request_proxy_url=db_node.request_proxy_url,
                         health_check=db_node.health_check,
                         trusted_without_models_endpoint=trusted_without_models_endpoint,
+                        anthropic_cache_enabled=bool(db_node.anthropic_cache_enabled),
                         model_quota=model_quota_summary,
                         quota_exhausted_models=quota_exhausted_details,
                     )

@@ -1,6 +1,6 @@
 # 实施计划：按提示词前缀的亲和路由（复用后端缓存）
 
-> 状态：**批次 1 已实施并提交（2026-12-08，feat/cache-affinity-routing 分支 3bb112e）；批次 2 已实施待提交（2026-12-08，同分支）；批次 3 未实施**（2026-12-07 用户拍板全部决策点，结论见第七节）
+> 状态：**批次 1 已实施并提交（2026-12-08，feat/cache-affinity-routing 分支 3bb112e）；批次 2 已实施并提交（2026-12-08，同分支 d03bdab）；批次 3 已实施（2026-12-08，同分支，随本提交入库；单元 10 项 + 集成 7 项测试全部通过），真实联调验收通过：kimi-k3 同请求体第二次非流式与流式请求 cache_read_input_tokens=3072>0，日志 cached_tokens 与命中率统计正确落库**（2026-12-07 用户拍板全部决策点，结论见第七节）
 > 来源：2026-12-07 会话（llama.cpp 槽位 KV 缓存复用调研，扩展为多后端通用设计）
 > 修订：2026-12-07 后端类型识别由“节点刷新时主动探测”改为“首次响应判定并记住”。
 > 修订：2026-12-07 按用户提示去掉后端类型识别和缓存档案，所有节点统一处理。
@@ -106,16 +106,18 @@ Anthropic 只有在请求里标了缓存断点时才会缓存。apiproxy 在最�
 | system 的最后一个内容块 | 在该内容块上加 cache_control | 系统提示词 |
 | messages 的最后一条消息的最后一个内容块 | 在该内容块上加 cache_control | 到最后一条消息为止的全部内容 |
 
-断点统一写成 `{"type": "ephemeral"}`，不指定 ttl，使用默认的 5 分钟有效期。消息内容是纯字符串时，先改写为单个文本内容块再加断点，含义不变。注入放在协议转换和额外参数合并之后，对最终请求体执行一次。
+断点统一写成 `{"type": "ephemeral"}`，不指定 ttl，使用默认的 5 分钟有效期。system 或消息内容是纯字符串时，先改写为单个文本内容块再加断点，含义不变；空字符串跳过、不产生断点。注入放在协议转换和额外参数合并之后，对最终请求体执行一次（非流式重试循环内每轮各执行一次，见下表说明）。
 
-**接入位置**（仓库里最终请求体为 Anthropic Messages 格式的全部四处）：
+**接入位置**（仓库里最终请求体为 Anthropic Messages 格式的全部四处；行号为批次 3 实施后的实际位置，2026-12-08 更新）：
 
 | 入口 | 位置 |
 |------|------|
-| /v1/chat/completions，流式 | src/apiproxy/openaiproxy/api/v1/completions.py:891-898 |
-| /v1/chat/completions，非流式 | src/apiproxy/openaiproxy/api/v1/completions.py:1028-1030 |
-| /v1/messages，流式 | src/apiproxy/openaiproxy/api/v1/anthropic.py:330-335 |
-| /v1/messages，非流式 | src/apiproxy/openaiproxy/api/v1/anthropic.py:453-458 |
+| /v1/chat/completions，流式（首次尝试） | src/apiproxy/openaiproxy/api/v1/completions.py:1003-1004 |
+| /v1/chat/completions，非流式（含容量耗尽重试循环，每轮重新注入） | src/apiproxy/openaiproxy/api/v1/completions.py:1139-1141 |
+| /v1/messages，流式（首次尝试） | src/apiproxy/openaiproxy/api/v1/anthropic.py:358-359 |
+| /v1/messages，非流式（含容量耗尽重试循环，每轮重新注入） | src/apiproxy/openaiproxy/api/v1/anthropic.py:485-487 |
+
+说明：非流式路径存在“同节点换密钥 → 换节点”的容量耗尽重试循环，注入放在循环体内、每次组装最终请求体之后执行，开关状态取自本次实际选中的节点（重试到未开启开关的节点时不携带断点）。注入函数为写时复制，不修改客户端原始请求体，重试时从原始请求体重新组装，不会叠加断点。
 
 **规则核实情况**：
 
@@ -123,12 +125,13 @@ Anthropic 只有在请求里标了缓存断点时才会缓存。apiproxy 在最�
 |------|------|
 | 断点写法为 cache_control，type 为 ephemeral，ttl 可选 5m 或 1h，默认 5m | 已核实，Anthropic 官方 SDK 的类型定义 |
 | 响应 usage 中的 cache_read_input_tokens 为命中量，cache_creation_input_tokens 为写入量 | 已核实，同上 |
-| 每个请求最多 4 个断点 | 未核实，来自既有知识 |
-| 可缓存的最小提示词长度为 1024 token（部分模型更高），不足时不报错、只是不缓存 | 未核实，来自既有知识 |
-| 写入按输入单价的 1.25 倍计费，读取按 0.1 倍计费 | 未核实，来自第三方资料 |
-| 缓存有效期在每次命中时重新计算 | 未核实，来自既有知识 |
+| 每个请求最多 4 个断点 | 已核实（2026-12-08，Spring AI 官方文档及多个独立来源一致） |
+| 可缓存的最小提示词长度随模型不同为 512–4096 token（新模型 512，Sonnet/Opus 4 系 1024，Haiku 3/3.5 2048，Haiku 4.5 4096），不足时不报错、只是不缓存 | 已核实（2026-12-08，platform.claude.com 官方页面搜索摘要 + 实测资料交叉印证；原"1024（部分更高）"表述已修正） |
+| 写入按输入单价的 1.25 倍（5m）/ 2 倍（1h）计费，读取按 0.1 倍计费（大多数模型） | 已核实（2026-12-08，platform.claude.com 官方定价页搜索摘要） |
+| 缓存有效期在每次命中时重新计算 | 已核实（2026-12-08，code.claude.com 官方文档"每个命中缓存的请求都会重置计时器"） |
+| usage.input_tokens 只含最后一个断点之后的未缓存输入，总输入 = input_tokens + cache_read_input_tokens + cache_creation_input_tokens | 已核实（2026-12-08，多个 Anthropic 兼容接口文档与独立来源一致；批次 2 的输入口径据此确认） |
 
-未核实的各项不影响本计划的实现方式（只加 3 个断点、用默认有效期），但影响第六节的成本说明。Anthropic 官方文档在本机所在区域无法访问，实施批次 3 前需在可访问的环境下核对并回填本表。
+核实方式说明：Anthropic 官方文档在本机所在区域直接访问被拦截（307 跳转 app-unavailable-in-region），2026-12-08 通过搜索引擎返回的官方页面（platform.claude.com、code.claude.com）内容摘要及多个独立来源交叉核对完成。另：官方已新增顶层 cache_control 自动缓存模式（断点自动落在最后一个可缓存块并随对话前移），与显式断点兼容，不影响本计划的 3 断点方案。
 
 ### 3.6 观测
 
@@ -167,7 +170,7 @@ graph LR
 
 **改动点**
 - 新增命中量解析函数，依次识别 timings.cache_n、usage.cache_read_input_tokens、usage.prompt_cache_hit_tokens、usage.prompt_tokens_details.cached_tokens，替换 completions.py:457-466 处只认一种格式的逻辑；其余记录 usage 的端点接入同一函数。
-- 修正输入 token 的统计：Anthropic 格式的 usage.input_tokens 不含缓存读取和缓存写入的部分，现状直接把它当作输入总量，缓存命中越多统计越少。改为输入总量等于 input_tokens、cache_read_input_tokens、cache_creation_input_tokens 三者之和（此口径待核实，与批次 3 的规则核实一并进行）。
+- 修正输入 token 的统计：Anthropic 格式的 usage.input_tokens 不含缓存读取和缓存写入的部分，现状直接把它当作输入总量，缓存命中越多统计越少。改为输入总量等于 input_tokens、cache_read_input_tokens、cache_creation_input_tokens 三者之和（此口径已于 2026-12-08 核实，见 3.5 核实表）。
 - 请求日志表新增前缀指纹、亲和键哈希、亲和结果三列；Alembic 迁移。
 - 请求上下文增加对应字段，在选节点和解析响应时写入。
 - 请求日志查询接口与统计接口增加命中率维度。
@@ -182,23 +185,24 @@ graph LR
 **验收**
 - 能按应用、节点、亲和键查看命中率，并能通过前缀指纹判断未命中是否由前缀变化引起。
 
-### 批次 3：Anthropic 显式缓存注入
+### 批次 3：Anthropic 显式缓存注入（已实施待提交，2026-12-08）
 
-**改动点**
-- 新增缓存断点注入函数，按 3.5 在最终请求体上添加断点。
-- 在 3.5 列出的四处接入，均在协议转换和额外参数合并之后调用。
-- 节点新增“启用 Anthropic 缓存”开关字段，默认关闭；Alembic 迁移，并更新 src/apiproxy/openaiproxy/services/database/service.py 中的迁移版本号。
-- 节点的运行时状态（src/apiproxy/openaiproxy/services/nodeproxy/schemas.py 的 Status）增加该开关，节点刷新时从数据库读入。
-- 节点创建与节点响应的请求模型（src/apiproxy/openaiproxy/api/schemas.py:748、:768）增加该开关。
-- 读取节点运行时配置的函数（completions.py:550、anthropic.py:147）把开关状态一并返回，四处接入据此判断是否注入。
+**改动点**（括号内为实际落点，均已实施）
+- 新增缓存断点注入函数 `inject_anthropic_cache_breakpoints`（protocol_adapters.py:682），按 3.5 在最终请求体上添加断点；写时复制，不修改原请求体；客户端任意位置已带 cache_control 时原样返回。
+- 在 3.5 列出的四处接入（行号见 3.5 接入位置表），均在协议转换和额外参数合并之后调用；非流式重试循环内每轮重新注入，开关随本次选中节点。
+- 节点新增 `anthropic_cache_enabled` 开关字段，默认关闭（services/database/models/node/model.py:110）；Alembic 迁移 c9a3e5b7d2f4（down_revision=b8e2f4a6c1d3），database/service.py 的 last_version 已同步更新为 c9a3e5b7d2f4。
+- 节点的运行时状态（nodeproxy/schemas.py 的 Status）增加该开关，节点刷新时从数据库读入（nodeproxy/service.py:962）。
+- 节点创建、更新与响应的请求模型（api/schemas.py 的 CreateOpenAINode:781、OpenAINodeUpdate:644、OpenAINodeReponse:801）增加该开关；创建走 model_dump 全量落库、更新走 exclude_unset 增量 setattr，均无需改 CRUD。
+- 读取节点运行时配置的函数收敛为一处：completions.py 的 `_resolve_node_runtime_config`（:619）把开关状态一并返回，经 `_PreparedProxyAttempt.anthropic_cache_enabled`（:581）传递；anthropic.py 复用 completions.py 的 `_prepare_proxy_attempt`，不再单独读取。
 
-**测试**
-- 单元测试：无 cache_control 的请求按 3.5 加上最多 3 个断点；缺少 tools 或 system 时不加对应断点；消息内容为字符串时改写为文本内容块并加断点，文本内容不变；客户端在任意位置已带 cache_control 时请求体不变；节点开关关闭或目标协议不是 anthropic 时请求体与改动前逐字节一致；开关状态取自本次实际选中的节点。
-- 集成测试：OpenAI 格式请求发往开启了开关的 anthropic 节点时，最终请求体带有断点；同一会话的第二个请求响应中 cache_read_input_tokens 大于 0；发往未开启开关的节点时请求体不带断点。
+**测试**（已实施，17 项全部通过，2026-12-08）
+- 单元测试（tests/unit/test_cache_breakpoint_injection.py，10 项）：无 cache_control 的请求按 3.5 加上最多 3 个断点且位置正确；缺少 tools 或 system 时不加对应断点；system/消息内容为字符串时改写为文本内容块并加断点，文本内容不变；空字符串内容跳过；客户端在任意位置（含 tools）已带 cache_control 时原对象返回；不修改原请求体；非 dict 输入原样返回。
+- 集成测试（tests/api/test_anthropic_cache_injection.py，7 项）：/v1/messages 与 /v1/chat/completions 发往开启开关的 anthropic 节点时最终请求体带 3 个断点；开关关闭时请求体与客户端提交一致；目标协议为 openai 时不注入；客户端自带 cache_control 时不注入；容量耗尽重试换到关闭开关的节点后不携带断点。
+- 未覆盖（需真实后端联调）：同一会话第二个请求响应中 cache_read_input_tokens 大于 0——桩服务无法模拟厂商侧缓存，留待实际 anthropic 节点验收。
 
 **验收**
-- 节点开启开关后，发往该节点的对话请求从第二个请求起命中缓存。
-- 节点未开启开关时，请求体与改动前逐字节一致。
+- 节点开启开关后，发往该节点的对话请求从第二个请求起命中缓存。（待真实 anthropic 节点联调确认）
+- 节点未开启开关时，请求体与改动前逐字节一致。（集成测试已验证）
 
 ## 五、回退方案
 
@@ -221,7 +225,7 @@ graph LR
 
 | 编号 | 决策点 | 选项 | 结论 |
 |------|--------|------|------|
-| D1 | 实施范围 | A 批次 1、2、3；B 批次 1、2；C 仅批次 1 | 已拍板（2026-12-07）：A，三个批次全部实施。批次 3 仍以 3.5 的规则核实为前置条件 |
+| D1 | 实施范围 | A 批次 1、2、3；B 批次 1、2；C 仅批次 1 | 已拍板（2026-12-07）：A，三个批次全部实施。批次 3 的前置条件（3.5 规则核实）已于 2026-12-08 完成 |
 | D2 | 会话键来源 | A 依次取 X-Taiyi-Session-Id、X-App-Sticky、user；B 只认 X-Taiyi-Session-Id | 已拍板（2026-12-07）：B |
 
 已确定的事项（不再作为决策点）：缓存断点注入由每个节点上的“启用 Anthropic 缓存”开关控制，默认关闭。

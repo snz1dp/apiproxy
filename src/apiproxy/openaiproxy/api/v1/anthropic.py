@@ -33,6 +33,7 @@ from openaiproxy.api.v1.protocol_adapters import (
     anthropic_messages_to_openai_request,
     build_anthropic_count_tokens_payload,
     estimate_anthropic_input_tokens,
+    inject_anthropic_cache_breakpoints,
     iter_anthropic_sse_from_openai,
     openai_response_to_anthropic_payload,
 )
@@ -354,6 +355,8 @@ async def anthropic_messages(
         if attempt.target_protocol == ProtocolType.openai
         else request_payload
     )
+    if attempt.target_protocol == ProtocolType.anthropic and attempt.anthropic_cache_enabled:
+        backend_request = inject_anthropic_cache_breakpoints(backend_request)
     backend_endpoint = '/v1/chat/completions' if attempt.target_protocol == ProtocolType.openai else '/v1/messages'
 
     if request_payload.get('stream'):
@@ -479,6 +482,9 @@ async def anthropic_messages(
             if attempt.target_protocol == ProtocolType.openai
             else request_payload
         )
+        if attempt.target_protocol == ProtocolType.anthropic and attempt.anthropic_cache_enabled:
+            backend_request = inject_anthropic_cache_breakpoints(
+                backend_request)
         backend_endpoint = '/v1/chat/completions' if attempt.target_protocol == ProtocolType.openai else '/v1/messages'
         response = await nodeproxy_service.generate(
             backend_request,

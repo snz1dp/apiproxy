@@ -43,6 +43,7 @@ from openaiproxy.api.schemas import (
 from openaiproxy.api.utils import AccessKeyContext, check_access_key
 from openaiproxy.api.v1.protocol_adapters import (
     anthropic_response_to_openai_payload,
+    inject_anthropic_cache_breakpoints,
     iter_openai_sse_from_anthropic,
     openai_chat_request_to_anthropic_request,
     openai_completion_request_to_anthropic_request,
@@ -577,6 +578,7 @@ class _PreparedProxyAttempt:
     api_key: Optional[str]
     request_proxy_url: Optional[str]
     target_protocol: ProtocolType
+    anthropic_cache_enabled: bool = False
 
 
 def _build_openai_quota_exceeded_response(message: str):
@@ -617,7 +619,7 @@ def _resolve_node_runtime_config(
     node_url: str,
     *,
     protocol_resolver: Callable[[Any], ProtocolType],
-) -> tuple[Optional[str], ProtocolType, Optional[str]]:
+) -> tuple[Optional[str], ProtocolType, Optional[str], bool]:
     status_snapshot = nodeproxy_service.status
     node_status = status_snapshot.get(node_url) if isinstance(
         status_snapshot, dict) else None
@@ -626,7 +628,9 @@ def _resolve_node_runtime_config(
     request_proxy_url = getattr(
         node_status, 'request_proxy_url', None) if node_status is not None else None
     target_protocol = protocol_resolver(node_status)
-    return api_key, target_protocol, request_proxy_url
+    anthropic_cache_enabled = bool(getattr(
+        node_status, 'anthropic_cache_enabled', False)) if node_status is not None else False
+    return api_key, target_protocol, request_proxy_url, anthropic_cache_enabled
 
 
 def _prepare_proxy_attempt(
@@ -684,7 +688,7 @@ def _prepare_proxy_attempt(
         logger.warning('北向配额处理异常: {}', message)
         return service_unavailable_builder(message), None
 
-    _, target_protocol, request_proxy_url = _resolve_node_runtime_config(
+    _, target_protocol, request_proxy_url, anthropic_cache_enabled = _resolve_node_runtime_config(
         nodeproxy_service,
         node_url,
         protocol_resolver=protocol_resolver,
@@ -701,6 +705,7 @@ def _prepare_proxy_attempt(
         api_key=api_key,
         request_proxy_url=request_proxy_url,
         target_protocol=target_protocol,
+        anthropic_cache_enabled=anthropic_cache_enabled,
     )
 
 
@@ -995,6 +1000,8 @@ async def chat_completions_v1(
     )
     backend_request = _merge_backend_extra_parameters(
         backend_request, extra_parameters)
+    if attempt.target_protocol == ProtocolType.anthropic and attempt.anthropic_cache_enabled:
+        backend_request = inject_anthropic_cache_breakpoints(backend_request)
     backend_endpoint = '/v1/messages' if attempt.target_protocol == ProtocolType.anthropic else '/v1/chat/completions'
 
     if request.stream is True:
@@ -1129,6 +1136,9 @@ async def chat_completions_v1(
             )
             backend_request = _merge_backend_extra_parameters(
                 backend_request, extra_parameters)
+            if attempt.target_protocol == ProtocolType.anthropic and attempt.anthropic_cache_enabled:
+                backend_request = inject_anthropic_cache_breakpoints(
+                    backend_request)
             backend_endpoint = '/v1/messages' if attempt.target_protocol == ProtocolType.anthropic else '/v1/chat/completions'
             response = await nodeproxy_service.generate(
                 backend_request,
