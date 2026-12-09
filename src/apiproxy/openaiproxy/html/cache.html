@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>缓存命中观测</title>
+<script src="./js/echarts.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #2c3e50; padding: 16px 20px; font-size: 13px; }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  .subtitle { color: #7f8c9b; margin-bottom: 14px; font-size: 12px; }
+  .panel { background: #fff; border: 1px solid #e4e9f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  label { color: #5a6b7f; white-space: nowrap; }
+  input, select { padding: 5px 8px; border: 1px solid #d5dde6; border-radius: 4px; font-size: 13px; }
+  input:focus, select:focus { outline: none; border-color: #4a90d9; }
+  input[type="text"] { width: 180px; }
+  #baseUrl { width: 240px; }
+  #apiKey { width: 220px; }
+  button { padding: 6px 16px; border: none; border-radius: 4px; background: #4a90d9; color: #fff; cursor: pointer; font-size: 13px; }
+  button:hover { background: #3a7bc0; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { background: #eef2f7; color: #4a5a6a; border-radius: 4px; }
+  .tabs button.active { background: #4a90d9; color: #fff; }
+  .summary { display: flex; gap: 24px; flex-wrap: wrap; }
+  .metric .num { font-size: 22px; font-weight: 600; }
+  .metric .name { color: #7f8c9b; font-size: 12px; margin-top: 2px; }
+  .metric .num.green { color: #2aa876; }
+  .charts { display: flex; gap: 12px; flex-wrap: wrap; }
+  .chart-box { background: #fff; border: 1px solid #e4e9f0; border-radius: 8px; padding: 10px; }
+  #mainChart { width: 100%; height: 420px; }
+  #pieChart { width: 320px; height: 300px; }
+  .chart-title { font-size: 13px; font-weight: 600; margin: 2px 0 6px 4px; color: #4a5a6a; }
+  .flex-grow { flex: 1; min-width: 480px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid #eef2f7; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { background: #f7f9fc; color: #5a6b7f; font-weight: 600; position: sticky; top: 0; }
+  td.key { max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; }
+  .rate-cell { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+  .rate-bar { width: 90px; height: 8px; background: #eef2f7; border-radius: 4px; overflow: hidden; }
+  .rate-fill { height: 100%; border-radius: 4px; }
+  #status { margin-left: 8px; color: #7f8c9b; }
+  #status.error { color: #d9534f; }
+  .table-wrap { max-height: 320px; overflow: auto; }
+  .hint { color: #98a5b3; font-size: 12px; margin-left: auto; }
+</style>
+</head>
+<body>
+<h1>缓存命中观测</h1>
+<div class="subtitle">口径：仅统计后端上报了缓存命中量的请求（含上报 0），命中率 = Σcached_tokens / Σrequest_tokens，日期为闭区间。</div>
+
+<div class="panel">
+  <div class="row">
+    <label>服务地址</label><input type="text" id="baseUrl" placeholder="留空=同源">
+    <label>API Key</label><input type="password" id="apiKey" placeholder="输入 Bearer Key">
+    <label>开始</label><input type="date" id="startDate">
+    <label>结束</label><input type="date" id="endDate">
+    <button id="queryBtn">查询</button>
+    <span id="status"></span>
+  </div>
+  <div class="row">
+    <div class="tabs" id="dimTabs">
+      <button data-dim="app" class="active">按应用</button>
+      <button data-dim="node">按节点</button>
+      <button data-dim="affinity_key">按亲和键</button>
+    </div>
+    <label>应用ID</label><input type="text" id="fApp" style="width:140px">
+    <label>模型名</label><input type="text" id="fModel" style="width:140px">
+    <label>节点ID</label><input type="text" id="fNode" style="width:180px">
+    <label>亲和键哈希</label><input type="text" id="fKey" style="width:140px">
+    <label>条数</label><input type="text" id="fLimit" style="width:56px" value="100">
+    <span class="hint">过滤项留空则不传</span>
+  </div>
+</div>
+
+<div class="panel summary" id="summary"></div>
+
+<div class="charts">
+  <div class="chart-box flex-grow">
+    <div class="chart-title" id="mainTitle">各组命中率</div>
+    <div id="mainChart"></div>
+  </div>
+  <div class="chart-box">
+    <div class="chart-title">整体输入词元构成</div>
+    <div id="pieChart"></div>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:12px">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>分组</th><th>请求数</th><th>输入词元</th><th>命中词元</th><th>命中率</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const today = () => new Date().toLocaleDateString('sv-SE');
+$('startDate').value = today();
+$('endDate').value = today();
+$('baseUrl').value = localStorage.getItem('cacheObs.baseUrl') || '';
+$('apiKey').value = sessionStorage.getItem('cacheObs.apiKey') || '';
+
+let dim = 'app';
+const dimNames = { app: '应用', node: '节点', affinity_key: '亲和键' };
+const mainChart = echarts.init($('mainChart'));
+const pieChart = echarts.init($('pieChart'));
+window.addEventListener('resize', () => { mainChart.resize(); pieChart.resize(); });
+
+let lastData = null;
+
+$('dimTabs').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-dim]');
+  if (!btn) return;
+  dim = btn.dataset.dim;
+  document.querySelectorAll('#dimTabs button').forEach(b => b.classList.toggle('active', b === btn));
+  if (lastData) query(); // 已加载过数据时切换维度自动重查
+});
+
+async function query() {
+  const base = $('baseUrl').value.trim().replace(/\/+$/, '');
+  localStorage.setItem('cacheObs.baseUrl', base);
+  sessionStorage.setItem('cacheObs.apiKey', $('apiKey').value);
+  const params = new URLSearchParams({ group_by: dim, limit: $('fLimit').value || '100' });
+  if ($('startDate').value) params.set('start_date', $('startDate').value);
+  if ($('endDate').value) params.set('end_date', $('endDate').value);
+  if ($('fApp').value.trim()) params.set('ownerapp_id', $('fApp').value.trim());
+  if ($('fModel').value.trim()) params.set('model_name', $('fModel').value.trim());
+  if ($('fNode').value.trim()) params.set('node_id', $('fNode').value.trim());
+  if ($('fKey').value.trim()) params.set('affinity_key_hash', $('fKey').value.trim());
+  setStatus('查询中…');
+  try {
+    const resp = await fetch(base + '/request-logs/cache-hit-stats?' + params, {
+      headers: { 'Authorization': 'Bearer ' + $('apiKey').value.trim() },
+    });
+    if (!resp.ok) {
+      let detail = resp.status;
+      try { detail += ' ' + JSON.stringify(await resp.json()); } catch (e) {}
+      throw new Error(detail);
+    }
+    const data = await resp.json();
+    lastData = data;
+    render(data.items, $('startDate').value + ' ~ ' + $('endDate').value + '（维度：' + dimNames[dim] + '）');
+  } catch (err) {
+    setStatus('查询失败：' + err.message, true);
+  }
+}
+$('queryBtn').addEventListener('click', query);
+
+function setStatus(text, isError) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', !!isError);
+}
+
+const fmt = n => n.toLocaleString('zh-CN');
+const pct = r => (r * 100).toFixed(2) + '%';
+const keyOf = it => it.group_key === null ? '(空)' : it.group_key;
+const rateOf = it => it.request_tokens > 0 ? it.cached_tokens / it.request_tokens : 0;
+const colorOf = r => r >= 0.6 ? '#2aa876' : r >= 0.3 ? '#4a90d9' : r >= 0.1 ? '#e8a33d' : '#d9534f';
+
+function render(items, subtitle) {
+  setStatus(subtitle + '，共 ' + items.length + ' 组');
+  const rows = items.map(it => ({ ...it, hit_rate: rateOf(it) }));
+
+  // 摘要
+  const sum = rows.reduce((a, it) => ({
+    count: a.count + it.request_count,
+    req: a.req + it.request_tokens,
+    hit: a.hit + it.cached_tokens,
+  }), { count: 0, req: 0, hit: 0 });
+  const overall = sum.req > 0 ? sum.hit / sum.req : 0;
+  $('summary').innerHTML = [
+    { name: '总请求数', num: fmt(sum.count) },
+    { name: '总输入词元', num: fmt(sum.req) },
+    { name: '总命中词元', num: fmt(sum.hit) },
+    { name: '整体命中率', num: pct(overall), green: true },
+    { name: '未命中词元', num: fmt(sum.req - sum.hit) },
+  ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div></div>`).join('');
+
+  // 主图：命中率横向条形，按命中率升序渲染使最高者在顶部
+  const sorted = [...rows].sort((a, b) => a.hit_rate - b.hit_rate);
+  $('mainTitle').textContent = '各' + dimNames[dim] + '命中率（按命中率排序）';
+  mainChart.setOption({
+    grid: { left: 10, right: 60, top: 10, bottom: 10, containLabel: true },
+    tooltip: {
+      trigger: 'axis', axisPointer: { type: 'shadow' },
+      formatter: ps => {
+        const it = sorted[ps[0].dataIndex];
+        return `<b>${keyOf(it)}</b><br>命中率：${pct(it.hit_rate)}<br>请求数：${fmt(it.request_count)}` +
+          `<br>输入词元：${fmt(it.request_tokens)}<br>命中词元：${fmt(it.cached_tokens)}`;
+      },
+    },
+    xAxis: { type: 'value', max: 1, axisLabel: { formatter: v => (v * 100) + '%' }, splitLine: { lineStyle: { color: '#eef2f7' } } },
+    yAxis: {
+      type: 'category', data: sorted.map(keyOf),
+      axisLabel: {
+        width: 200, overflow: 'truncate',
+        formatter: v => v.length > 26 ? v.slice(0, 26) + '…' : v,
+      },
+    },
+    series: [{
+      type: 'bar', data: sorted.map(it => ({ value: it.hit_rate, itemStyle: { color: colorOf(it.hit_rate), borderRadius: [0, 4, 4, 0] } })),
+      barMaxWidth: 26,
+      label: { show: true, position: 'right', formatter: p => pct(sorted[p.dataIndex].hit_rate), color: '#4a5a6a' },
+    }],
+  }, true);
+  mainChart.resize();
+
+  // 环形图：整体 token 构成
+  pieChart.setOption({
+    tooltip: { trigger: 'item', formatter: p => `${p.name}<br>${fmt(p.value)}（${p.percent}%）` },
+    legend: { bottom: 0 },
+    series: [{
+      type: 'pie', radius: ['48%', '72%'], center: ['50%', '44%'],
+      label: { formatter: '{b}\n{d}%' },
+      data: [
+        { name: '缓存命中', value: sum.hit, itemStyle: { color: '#2aa876' } },
+        { name: '未命中', value: Math.max(sum.req - sum.hit, 0), itemStyle: { color: '#dbe3ec' } },
+      ],
+    }],
+  }, true);
+
+  // 明细表
+  const tableRows = [...rows].sort((a, b) => b.hit_rate - a.hit_rate);
+  $('tbody').innerHTML = tableRows.map(it => `
+    <tr>
+      <td class="key" title="${keyOf(it)}">${keyOf(it)}</td>
+      <td>${fmt(it.request_count)}</td>
+      <td>${fmt(it.request_tokens)}</td>
+      <td>${fmt(it.cached_tokens)}</td>
+      <td><div class="rate-cell"><div class="rate-bar"><div class="rate-fill" style="width:${(it.hit_rate * 100).toFixed(1)}%;background:${colorOf(it.hit_rate)}"></div></div>${pct(it.hit_rate)}</div></td>
+    </tr>`).join('');
+}
+
+render([], '尚未查询');
+</script>
+</body>
+</html>
