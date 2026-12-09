@@ -1273,6 +1273,22 @@ async def select_cache_hit_stats(
     return stats
 
 
+async def select_node_names(
+    *,
+    session: AsyncSession,
+    node_ids: List[UUID],
+) -> dict[UUID, str]:
+    """按节点ID批量查询节点显示名称，名称为空时回退为节点地址。
+
+    用于缓存命中统计在分组后补充节点名称，避免日志大表关联节点表。
+    """
+    if not node_ids:
+        return {}
+    stmt = select(Node.id, Node.name, Node.url).where(Node.id.in_(node_ids))
+    result = await session.exec(stmt)
+    return {node_id: name or url for node_id, name, url in result.all()}
+
+
 async def delete_proxy_node_status_logs_by_node_ids(
     *,
     session: AsyncSession,

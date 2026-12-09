@@ -930,6 +930,8 @@ class CacheHitStatsItem(BaseModel):
     cached_tokens: int
     request_tokens: int
     hit_rate: float
+    node_name: Optional[str] = None
+    """节点显示名称，仅 group_by=node 时返回"""
 
 
 class CacheHitStatsResponse(BaseModel):

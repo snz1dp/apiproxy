@@ -37,6 +37,7 @@ from openaiproxy.services.database.models.node.crud import (
 from openaiproxy.services.database.models.proxy.crud import (
     count_proxy_node_status_logs,
     select_cache_hit_stats,
+    select_node_names,
     select_proxy_node_status_logs,
 )
 from openaiproxy.utils.timezone import current_time_in_timezone, current_timezone
@@ -377,6 +378,13 @@ async def list_cache_hit_stats(
         end_time=range_end + timedelta(days=1),
         limit=max(limit, 1),
     )
+    if group_by == 'node':
+        # 分组结果已被 limit 截断，二次主键查询补名称，避免大表关联
+        node_ids = [UUID(item['group_key']) for item in items if item['group_key']]
+        node_names = await select_node_names(session=session, node_ids=node_ids)
+        for item in items:
+            if item['group_key']:
+                item['node_name'] = node_names.get(UUID(item['group_key']))
     return CacheHitStatsResponse(
         group_by=group_by,
         items=[CacheHitStatsItem(**item) for item in items],
