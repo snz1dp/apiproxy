@@ -120,6 +120,7 @@ from openaiproxy.services.database.models.proxy.utils import (
 )
 from openaiproxy.services.nodeproxy.schemas import ErrorResponse
 from openaiproxy.services.nodeproxy.affinity import (
+    AffinityResult,
     compute_affinity_key,
     consistent_hash_select,
 )
@@ -2360,12 +2361,12 @@ class NodeProxyService(Service):
                 else:
                     target_latency_map[node_url] = float('inf')
 
-            affinity_result = 'no_affinity_key'
+            affinity_result = AffinityResult.NO_AFFINITY_KEY
             if affinity_key:
                 settings = getattr(
                     getattr(self, '_settings_service', None), 'settings', None)
                 if not getattr(settings, 'affinity_routing_enabled', False):
-                    affinity_result = 'disabled'
+                    affinity_result = AffinityResult.DISABLED
                 else:
                     candidate_urls = [
                         url for url, _ in preferred_with_speed] + preferred_without_speed
@@ -2373,7 +2374,7 @@ class NodeProxyService(Service):
                         candidate_urls = [
                             url for url, _ in fallback_with_speed] + fallback_without_speed
                     if not candidate_urls:
-                        affinity_result = 'no_candidate'
+                        affinity_result = AffinityResult.NO_CANDIDATE
                     else:
                         affinity_url = consistent_hash_select(
                             affinity_key, candidate_urls)
@@ -2384,9 +2385,9 @@ class NodeProxyService(Service):
                             settings, 'affinity_queue_threshold', 8))
                         if unfinished <= threshold:
                             if affinity_report is not None:
-                                affinity_report['result'] = 'enabled'
+                                affinity_report['result'] = AffinityResult.ENABLED
                             return affinity_url
-                        affinity_result = 'queue_fallback'
+                        affinity_result = AffinityResult.QUEUE_FALLBACK
             if affinity_report is not None:
                 affinity_report['result'] = affinity_result
 

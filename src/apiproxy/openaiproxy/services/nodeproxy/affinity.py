@@ -6,12 +6,28 @@
 
 import bisect
 import hashlib
+from enum import Enum
 from typing import Any, Optional
 
 import orjson
 
 _PART_SEPARATOR = '\x1f'
 _RING_REPLICAS = 64
+
+
+class AffinityResult(str, Enum):
+    """亲和选点结果，全链路统一取值，写入请求日志 affinity_result 列。"""
+
+    ENABLED = 'enabled'
+    """按亲和键命中节点且未过载，直接使用亲和节点"""
+    DISABLED = 'disabled'
+    """有亲和键但亲和路由开关关闭"""
+    NO_AFFINITY_KEY = 'no_affinity_key'
+    """无亲和键（开关关闭或无系统/工具前缀且会话标识缺失）"""
+    NO_CANDIDATE = 'no_candidate'
+    """亲和开启但同协议与跨协议候选节点集均为空"""
+    QUEUE_FALLBACK = 'queue_fallback'
+    """亲和节点在途请求数超过阈值，放弃亲和走原选点策略"""
 
 
 def _content_text(content: Any) -> str:

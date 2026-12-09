@@ -1,8 +1,8 @@
 from datetime import date, datetime, time, timedelta
-from typing import Optional, Union
+from typing import Annotated, Optional, Union
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from openaiproxy.api.schemas import (
     AppDailyModelUsageResponse,
@@ -342,7 +342,7 @@ async def list_model_service_request_logs(
     summary="按应用/节点/亲和键统计缓存命中率",
 )
 async def list_cache_hit_stats(
-    group_by: str = "app",
+    group_by: Annotated[str, Query(description="聚合维度,app/node/affinity_key")] = "app",
     ownerapp_id: Optional[str] = None,
     node_id: Optional[UUID] = None,
     model_name: Optional[str] = None,

@@ -2,7 +2,7 @@
 
 > 状态：**批次 1 已实施并提交（2026-12-08，feat/cache-affinity-routing 分支 3bb112e）；批次 2 已实施并提交（2026-12-08，同分支 d03bdab）；批次 3 已实施（2026-12-08，同分支，随本提交入库；单元 10 项 + 集成 7 项测试全部通过），真实联调验收通过：kimi-k3 同请求体第二次非流式与流式请求 cache_read_input_tokens=3072>0，日志 cached_tokens 与命中率统计正确落库**（2026-12-07 用户拍板全部决策点，结论见第七节）
 > 来源：2026-12-07 会话（llama.cpp 槽位 KV 缓存复用调研，扩展为多后端通用设计）
-> 补充联调记录（2026-12-08，未提交）：批次 1 亲和路由真实验证通过——Qwen4-35B-A3B 双节点（NeekerDGXSpark/ai），开启 APIPROXY_AFFINITY_ROUTING_ENABLED 后，同会话 4 次稳定落同一节点且 affinity_key_hash 一致、affinity_result=enabled；无会话头时纯前缀亲和同样稳定；8 个不同会话按哈希环分布到两节点（6:2）。过载回退（queue_fallback）未做真实压测。另经 A/B 对照证实：Moonshot anthropic 端点为自动前缀缓存，cache_read 命中不能作为批次 3 注入生效的证据，注入对上游行为的影响需严格缓存后端或线上抓包进一步验证。
+> 补充联调记录（2026-12-08，未提交）：批次 1 亲和路由真实验证通过——Qwen4-35B-A3B 双节点（NeekerDGXSpark/ai），开启 APIPROXY_AFFINITY_ROUTING_ENABLED 后，同会话 4 次稳定落同一节点且 affinity_key_hash 一致、affinity_result=enabled；无会话头时纯前缀亲和同样稳定；8 个不同会话按哈希环分布到两节点（6:2）。过载回退（queue_fallback）未做真实压测。另经 A/B 对照证实：Moonshot anthropic 端点为自动前缀缓存，cache_read 命中不能作为批次 3 注入生效的证据，注入对上游行为的影响需严格缓存后端或线上抓包进一步验证。多轮联合压测（2026-12-08，并发≤10，阈值 0，4 worker）：非流式 5 轮 ×（8 长 + 2 探测）长请求 200 共 39/40、流式 5 轮同构完整收流 38/40（第 3 轮 2 个 ReadTimeout）；20 次探测 affinity_result 全部 enabled、均落 NeekerDGXSpark，queue_fallback 始终未触发；每轮负载期间查库 openaiapi_nodelogs 在途行（end_at IS NULL）均为空，进一步坐实 unfinished 恒 0、回退为死路径，根因是在途日志行未落库，待独立排查。
 > 修订：2026-12-07 后端类型识别由“节点刷新时主动探测”改为“首次响应判定并记住”。
 > 修订：2026-12-07 按用户提示去掉后端类型识别和缓存档案，所有节点统一处理。
 > 修订：2026-12-07 按用户确认改为方案 A：转发依据取“系统提示词前 N 个字 + 工具定义前 N 个字 + 会话标识”，按一致性哈希选节点，不再保存会话与节点的绑定关系。
