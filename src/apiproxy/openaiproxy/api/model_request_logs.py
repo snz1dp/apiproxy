@@ -40,6 +40,7 @@ from openaiproxy.services.database.models.proxy.crud import (
     select_node_names,
     select_proxy_node_status_logs,
 )
+from openaiproxy.services.deps import get_settings_service
 from openaiproxy.utils.timezone import current_time_in_timezone, current_timezone
 
 
@@ -388,6 +389,7 @@ async def list_cache_hit_stats(
     return CacheHitStatsResponse(
         group_by=group_by,
         items=[CacheHitStatsItem(**item) for item in items],
+        affinity_routing_enabled=get_settings_service().settings.affinity_routing_enabled,
     )
 
 

@@ -943,6 +943,8 @@ class CacheHitStatsResponse(BaseModel):
 
     group_by: str
     items: list[CacheHitStatsItem]
+    affinity_routing_enabled: bool = False
+    """亲和路由是否开启，关闭时亲和键维度无数据，前端可据此隐藏该维度"""
 
 
 class AppMonthlyModelUsageResponse(BaseModel):
