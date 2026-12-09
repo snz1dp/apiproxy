@@ -83,6 +83,8 @@ class Status(BaseModel):
     # The health_check is used to check the node's health
     trusted_without_models_endpoint: Optional[bool] = Field(default=None, examples=[False])
     # The trusted_without_models_endpoint flag keeps node alive without /v1/models
+    anthropic_cache_enabled: bool = Field(default=False, examples=[False])
+    """是否为该节点启用Anthropic显式缓存断点注入"""
     model_quota: Dict[str, Optional[bool]] = Field(default_factory=dict, examples=[{}])
     quota_exhausted_models: List[str] = Field(default_factory=list, examples=[[]])
 

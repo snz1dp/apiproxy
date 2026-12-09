@@ -1,8 +1,8 @@
 from datetime import date, datetime, time, timedelta
-from typing import Optional, Union
+from typing import Annotated, Optional, Union
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from openaiproxy.api.schemas import (
     AppDailyModelUsageResponse,
@@ -11,6 +11,8 @@ from openaiproxy.api.schemas import (
     AppWeeklyModelUsageResponse,
     AppYearlyModelUsageResponse,
     AppYearlyUsageTotalResponse,
+    CacheHitStatsItem,
+    CacheHitStatsResponse,
     ModelServiceRequestLogResponse,
     PageResponse,
 )
@@ -34,8 +36,11 @@ from openaiproxy.services.database.models.node.crud import (
 )
 from openaiproxy.services.database.models.proxy.crud import (
     count_proxy_node_status_logs,
+    select_cache_hit_stats,
+    select_node_names,
     select_proxy_node_status_logs,
 )
+from openaiproxy.services.deps import get_settings_service
 from openaiproxy.utils.timezone import current_time_in_timezone, current_timezone
 
 
@@ -230,6 +235,9 @@ async def list_model_service_request_logs(
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
     request_id: Optional[str] = None,
+    prefix_fingerprint: Optional[str] = None,
+    affinity_key_hash: Optional[str] = None,
+    affinity_result: Optional[str] = None,
     error: Optional[bool] = None,
     abort: Optional[bool] = None,
     stream: Optional[bool] = None,
@@ -254,6 +262,9 @@ async def list_model_service_request_logs(
     normalized_session_id = _normalize_optional_str(session_id)
     normalized_run_id = _normalize_optional_str(run_id)
     normalized_request_id = _normalize_optional_str(request_id)
+    normalized_prefix_fingerprint = _normalize_optional_str(prefix_fingerprint)
+    normalized_affinity_key_hash = _normalize_optional_str(affinity_key_hash)
+    normalized_affinity_result = _normalize_optional_str(affinity_result)
     action_values = action.split(',') if action is not None else None
 
     request_logs = await select_proxy_node_status_logs(
@@ -271,6 +282,9 @@ async def list_model_service_request_logs(
         session_id=normalized_session_id,
         run_id=normalized_run_id,
         request_id=normalized_request_id,
+        prefix_fingerprint=normalized_prefix_fingerprint,
+        affinity_key_hash=normalized_affinity_key_hash,
+        affinity_result=normalized_affinity_result,
         error=error,
         abort=abort,
         stream=stream,
@@ -298,6 +312,9 @@ async def list_model_service_request_logs(
         session_id=normalized_session_id,
         run_id=normalized_run_id,
         request_id=normalized_request_id,
+        prefix_fingerprint=normalized_prefix_fingerprint,
+        affinity_key_hash=normalized_affinity_key_hash,
+        affinity_result=normalized_affinity_result,
         error=error,
         abort=abort,
         stream=stream,
@@ -318,6 +335,61 @@ async def list_model_service_request_logs(
         offset=safe_offset,
         total=int(total),
         data=payload,
+    )
+
+
+@router.get(
+    "/request-logs/cache-hit-stats",
+    dependencies=[Depends(check_api_key)],
+    summary="按应用/节点/亲和键统计缓存命中率",
+)
+async def list_cache_hit_stats(
+    group_by: Annotated[str, Query(description="聚合维度,app/node/affinity_key")] = "app",
+    ownerapp_id: Optional[str] = None,
+    node_id: Optional[UUID] = None,
+    model_name: Optional[str] = None,
+    affinity_key_hash: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 100,
+    *,
+    session: AsyncDbSession,
+) -> CacheHitStatsResponse:
+    """按应用/节点/亲和键聚合缓存命中率。
+
+    口径：仅统计后端上报了缓存命中数的请求（含上报 0），
+    hit_rate = sum(cached_tokens) / sum(request_tokens)。
+    日期范围闭区间（YYYY-MM-DD），未传参数时默认查询当天。
+    """
+    if group_by not in ("app", "node", "affinity_key"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="group_by仅支持app/node/affinity_key",
+        )
+
+    range_start, range_end = _parse_date_range(start_date, end_date)
+    items = await select_cache_hit_stats(
+        session=session,
+        group_by=group_by,
+        ownerapp_id=_normalize_optional_str(ownerapp_id),
+        node_ids=[node_id] if node_id else None,
+        model_name=_normalize_optional_str(model_name),
+        affinity_key_hash=_normalize_optional_str(affinity_key_hash),
+        start_time=range_start,
+        end_time=range_end + timedelta(days=1),
+        limit=max(limit, 1),
+    )
+    if group_by == 'node':
+        # 分组结果已被 limit 截断，二次主键查询补名称，避免大表关联
+        node_ids = [UUID(item['group_key']) for item in items if item['group_key']]
+        node_names = await select_node_names(session=session, node_ids=node_ids)
+        for item in items:
+            if item['group_key']:
+                item['node_name'] = node_names.get(UUID(item['group_key']))
+    return CacheHitStatsResponse(
+        group_by=group_by,
+        items=[CacheHitStatsItem(**item) for item in items],
+        affinity_routing_enabled=get_settings_service().settings.affinity_routing_enabled,
     )
 
 

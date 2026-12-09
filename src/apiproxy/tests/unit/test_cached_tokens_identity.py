@@ -147,8 +147,8 @@ class TestApplyUsageToContext:
         assert ctx.total_tokens == 0  # None + None → 0
         assert ctx.cached_tokens is None
 
-    def test_zero_cached_tokens_not_stored(self):
-        """cached_tokens=0 时不写入 context（保持 None）。"""
+    def test_zero_cached_tokens_is_stored(self):
+        """cached_tokens=0 表示后端明确上报未命中，应与未上报区分。"""
         from openaiproxy.api.v1.completions import _apply_usage_to_context
 
         ctx = _MockRequestContext()
@@ -160,7 +160,7 @@ class TestApplyUsageToContext:
         }
         _apply_usage_to_context(ctx, usage)
 
-        assert ctx.cached_tokens is None
+        assert ctx.cached_tokens == 0
         assert ctx.request_tokens == 100
         assert ctx.total_tokens == 150
 
