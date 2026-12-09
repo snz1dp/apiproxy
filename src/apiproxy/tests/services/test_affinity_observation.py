@@ -451,6 +451,51 @@ async def test_cache_hit_stats_excludes_unreported(session: AsyncSession):
 
 
 @pytest.mark.asyncio
+async def test_cache_hit_stats_excludes_healthcheck(session: AsyncSession):
+    node, proxy, status = await _make_log_env(session)
+    now = current_time_in_timezone()
+    try:
+        session.add(ProxyNodeStatusLog(
+            node_id=node.id,
+            proxy_id=proxy.id,
+            status_id=status.id,
+            ownerapp_id='app-stats',
+            action=RequestAction.completions,
+            model_name='demo-model',
+            start_at=now - timedelta(minutes=5),
+            end_at=now,
+            request_tokens=100,
+            response_tokens=10,
+            total_tokens=110,
+            cached_tokens=50,
+        ))
+        session.add(ProxyNodeStatusLog(
+            node_id=node.id,
+            proxy_id=proxy.id,
+            status_id=status.id,
+            action=RequestAction.healthcheck,
+            start_at=now - timedelta(minutes=5),
+            end_at=now,
+            request_tokens=0,
+            response_tokens=0,
+            total_tokens=0,
+            cached_tokens=0,
+        ))
+        await session.commit()
+
+        stats = await select_cache_hit_stats(
+            session=session, group_by='node', node_ids=[node.id])
+
+        assert len(stats) == 1
+        assert stats[0]['request_count'] == 1
+        assert stats[0]['request_tokens'] == 100
+        assert stats[0]['cached_tokens'] == 50
+        assert stats[0]['hit_rate'] == pytest.approx(0.5)
+    finally:
+        await _cleanup_log_env(session, node, proxy)
+
+
+@pytest.mark.asyncio
 async def test_cache_hit_stats_group_by_affinity_key(session: AsyncSession):
     node, proxy, status = await _make_log_env(session)
     app_id = f'app-stats-{uuid4().hex[:8]}'

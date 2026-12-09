@@ -1206,8 +1206,8 @@ async def select_cache_hit_stats(
 ) -> List[dict]:
     """按应用/节点/亲和键聚合缓存命中率。
 
-    口径：仅统计后端上报了缓存命中数的请求（cached_tokens 非 NULL，含上报 0），
-    命中率 = sum(cached_tokens) / sum(request_tokens)。
+    口径：仅统计后端上报了缓存命中数的业务请求（cached_tokens 非 NULL，含上报 0），
+    排除健康探测，命中率 = sum(cached_tokens) / sum(request_tokens)。
     """
     group_columns = {
         'app': ProxyNodeStatusLog.ownerapp_id,
@@ -1229,6 +1229,7 @@ async def select_cache_hit_stats(
             total_request_tokens.label('request_tokens'),
         )
         .where(ProxyNodeStatusLog.cached_tokens.is_not(None))
+        .where(ProxyNodeStatusLog.action != RequestAction.healthcheck)
         .group_by(group_column)
         .order_by(total_request_tokens.desc())
         .limit(limit)
