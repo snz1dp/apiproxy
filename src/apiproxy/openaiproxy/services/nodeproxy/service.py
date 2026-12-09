@@ -489,11 +489,6 @@ class NodeProxyService(Service):
         if taiyi_user_identity:
             context.user_id = taiyi_user_identity.get("user_id")
             context.username = taiyi_user_identity.get("username")
-            # 应用ID直接复用 ownerapp_id 字段，避免重复存储
-            taiyi_app_id = taiyi_user_identity.get("app_id")
-            # TODO: context的ownerapp_id来源于apikey所属应用
-            if taiyi_app_id:
-                context.ownerapp_id = taiyi_app_id
             context.flow_id = taiyi_user_identity.get("flow_id")
             context.session_id = taiyi_user_identity.get("session_id")
             context.run_id = taiyi_user_identity.get("run_id")
