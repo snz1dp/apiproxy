@@ -3,15 +3,17 @@ from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 
 from openaiproxy.api.schemas import (
     CreateOpenAINode,
+    NodeModelWithNodeResponse,
     OpenAINodeModelUpdate,
     OpenAINodeReponse,
     OpenAINodeUpdate,
     PageResponse,
+    normalize_allowed_models,
 )
 from openaiproxy.api.utils import AsyncDbSession, check_api_key
 from openaiproxy.logging import logger
@@ -19,7 +21,11 @@ from openaiproxy.services.database.models import (
     Node as OpenAINode,
     NodeModel as OpenAINodeModel,
 )
+from openaiproxy.services.database.models.app.crud import (
+    select_app_model_access_policies_by_ownerapp_ids,
+)
 from openaiproxy.services.database.models.node.crud import (
+    count_node_model_catalog,
     count_node_models,
     count_nodes,
     create_node_model_record,
@@ -29,6 +35,7 @@ from openaiproxy.services.database.models.node.crud import (
     disable_node_and_models_by_url,
     select_node_by_id,
     select_node_by_url,
+    select_node_model_catalog,
     select_node_model_by_id,
     select_node_model_by_unique,
     select_node_models,
@@ -538,6 +545,119 @@ async def fetch_openaiapi_node_models(
             detail='获取节点模型失败，返回数据格式异常',
         )
     return payload
+
+
+@router.get(
+    '/models',
+    dependencies=[Depends(check_api_key)],
+    summary='跨节点分页查询模型目录',
+)
+async def get_openaiapi_models(
+    model_name: Optional[str] = None,
+    ownerapp_id: Annotated[
+        Optional[list[str]],
+        Query(description='应用ID，可重复传参多选，返回多应用准入模型并集'),
+    ] = None,
+    model_type: Optional[ModelType] = None,
+    enabled: Optional[bool] = None,
+    orderby: Optional[str] = None,
+    offset: int = 0,
+    limit: int = 20,
+    *,
+    session: AsyncDbSession,
+) -> PageResponse[NodeModelWithNodeResponse]:
+    """跨节点分页查询模型目录（服务端分页）。
+
+    Args:
+        model_name: 模型名称关键字，按包含关系模糊匹配。
+        ownerapp_id: 应用ID列表（可重复传参多选）。先查询各应用的模型准入策略，
+            取准入模型的并集作为可用模型范围，再在其中做其它条件过滤；
+            任一应用无策略或白名单为空视为该应用不限制，整体即不限制。
+            与调用记录无关。
+        model_type: 模型类型过滤。
+        enabled: 启用状态过滤。
+        orderby: 排序表达式（如 "model_name desc"）。
+        offset: 分页偏移。
+        limit: 分页大小。
+        session: 异步数据库会话。
+
+    Returns:
+        PageResponse，total 为过滤后的总数；每条记录 id 为节点模型ID
+        （node_model_id，配额数据挂在该ID上），并携带所属节点名称 node_name。
+    """
+    safe_offset = max(offset, 0)
+    safe_limit = max(limit, 0) if limit is not None else None
+    normalized_keyword = model_name.strip() if model_name else None
+    normalized_keyword = normalized_keyword or None
+    # 归一化多选应用ID：去空白、去重、保持传参顺序
+    normalized_ownerapp_ids: list[str] = []
+    seen_ownerapp_ids: set[str] = set()
+    for raw_ownerapp_id in ownerapp_id or []:
+        stripped_ownerapp_id = raw_ownerapp_id.strip()
+        if stripped_ownerapp_id and stripped_ownerapp_id not in seen_ownerapp_ids:
+            seen_ownerapp_ids.add(stripped_ownerapp_id)
+            normalized_ownerapp_ids.append(stripped_ownerapp_id)
+
+    allowed_model_names: Optional[list[str]] = None
+    if normalized_ownerapp_ids:
+        # 批量取各应用准入策略，聚合语义为并集：模型只要被任一应用准入即可见；
+        # 任一应用不限制（无策略或白名单为空）则整体不限制
+        policies = await select_app_model_access_policies_by_ownerapp_ids(
+            normalized_ownerapp_ids,
+            session=session,
+        )
+        policy_by_ownerapp_id = {policy.ownerapp_id: policy for policy in policies}
+        merged_model_names: list[str] = []
+        seen_model_names: set[str] = set()
+        for requested_ownerapp_id in normalized_ownerapp_ids:
+            policy = policy_by_ownerapp_id.get(requested_ownerapp_id)
+            policy_allowed_models = (
+                normalize_allowed_models(policy.allowed_models) if policy is not None else None
+            )
+            if not policy_allowed_models:
+                # 该应用不限制 → 并集为全集，无需白名单过滤
+                merged_model_names = []
+                break
+            for allowed_model_name in policy_allowed_models:
+                if allowed_model_name not in seen_model_names:
+                    seen_model_names.add(allowed_model_name)
+                    merged_model_names.append(allowed_model_name)
+        allowed_model_names = merged_model_names or None
+
+    catalog_rows = await select_node_model_catalog(
+        model_name=normalized_keyword,
+        model_names=allowed_model_names,
+        model_type=model_type,
+        enabled=enabled,
+        orderby=orderby,
+        offset=safe_offset,
+        limit=safe_limit,
+        session=session,
+    )
+    total = await count_node_model_catalog(
+        model_name=normalized_keyword,
+        model_names=allowed_model_names,
+        model_type=model_type,
+        enabled=enabled,
+        session=session,
+    )
+
+    response_models = [
+        NodeModelWithNodeResponse(
+            id=node_model.id,
+            node_id=node_model.node_id,
+            node_name=node_name,
+            model_name=node_model.model_name,
+            model_type=node_model.model_type,
+            enabled=node_model.enabled,
+        )
+        for node_model, node_name in catalog_rows
+    ]
+    return PageResponse[NodeModelWithNodeResponse](
+        offset=safe_offset,
+        total=int(total),
+        data=response_models,
+    )
 
 
 @router.get(

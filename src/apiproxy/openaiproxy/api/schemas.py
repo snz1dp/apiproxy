@@ -641,6 +641,7 @@ class OpenAINodeUpdate(BaseModel):
     enabled: Optional[bool] = None
     health_check: Optional[bool] = None
     trusted_without_models_endpoint: Optional[bool] = None
+    anthropic_cache_enabled: Optional[bool] = None
     auto_v1_api: Optional[bool] = None
     protocol_type: Optional[ProtocolType] = None
     request_proxy_url: Optional[str] = None
@@ -648,6 +649,23 @@ class OpenAINodeUpdate(BaseModel):
 
 class OpenAINodeModelUpdate(BaseModel):
     """OpenAI兼容服务节点模型更新参数"""
+    enabled: Optional[bool] = None
+
+
+class NodeModelWithNodeResponse(BaseModel):
+    """跨节点模型查询响应参数。
+
+    id 为节点模型ID（node_model_id），配额数据挂在该ID上；
+    node_name 为所属节点名称，节点被删除时可能为空。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    node_id: UUID
+    node_name: Optional[str] = None
+    model_name: str
+    model_type: ModelType
     enabled: Optional[bool] = None
 
 class ApiKeyCreate(BaseModel):
@@ -760,6 +778,7 @@ class CreateOpenAINode(BaseModel):
     enabled: Optional[bool] = True
     health_check: Optional[bool] = None
     trusted_without_models_endpoint: bool = False
+    anthropic_cache_enabled: bool = False
     auto_v1_api: bool = True
     protocol_type: ProtocolType = ProtocolType.openai
     request_proxy_url: Optional[str] = None
@@ -779,6 +798,7 @@ class OpenAINodeReponse(BaseModel):
     modify_user: Optional[str]
     health_check: Optional[bool]
     trusted_without_models_endpoint: bool
+    anthropic_cache_enabled: bool = False
     auto_v1_api: bool
     protocol_type: ProtocolType
     request_proxy_url: Optional[str]
@@ -891,6 +911,40 @@ class ModelServiceRequestLogResponse(BaseModel):
     run_id: Optional[str] = None
     request_id: Optional[str] = None
     node_api_key_id: Optional[UUID]
+    prefix_fingerprint: Optional[str] = None
+    affinity_key_hash: Optional[str] = None
+    affinity_result: Optional[str] = None
+
+    @field_validator('cached_tokens', mode='before')
+    @classmethod
+    def _cached_tokens_none_to_zero(cls, value):
+        # 库内 NULL 表示后端未上报，对外响应保持 int 口径
+        return 0 if value is None else value
+
+
+class CacheHitStatsItem(BaseModel):
+    """缓存命中率聚合项（按应用/节点/亲和键）。"""
+
+    group_key: Optional[str]
+    request_count: int
+    cached_tokens: int
+    request_tokens: int
+    hit_rate: float
+    node_name: Optional[str] = None
+    """节点显示名称，仅 group_by=node 时返回"""
+
+
+class CacheHitStatsResponse(BaseModel):
+    """缓存命中率统计响应参数。
+
+    口径：仅统计后端上报了缓存命中数的请求，
+    hit_rate = sum(cached_tokens) / sum(request_tokens)。
+    """
+
+    group_by: str
+    items: list[CacheHitStatsItem]
+    affinity_routing_enabled: bool = False
+    """亲和路由是否开启，关闭时亲和键维度无数据，前端可据此隐藏该维度"""
 
 
 class AppMonthlyModelUsageResponse(BaseModel):

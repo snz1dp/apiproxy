@@ -444,8 +444,8 @@ class ProxyNodeStatusLog(SQLModel, table=True):
     total_tokens: int = Field(default=0, nullable=False)
     """总令牌消耗数"""
 
-    cached_tokens: int = Field(default=0, nullable=False, index=False)
-    """缓存命中令牌数（从 prompt_tokens_details.cached_tokens 提取）"""
+    cached_tokens: Optional[int] = Field(default=None, nullable=True, index=False)
+    """缓存命中令牌数；NULL 表示后端未上报，0 表示上报了未命中"""
 
     error: bool = Field(default=False,nullable=False, index=True)
     """是否发生错误"""
@@ -522,6 +522,27 @@ class ProxyNodeStatusLog(SQLModel, table=True):
 
     node_api_key_id: Optional[UUID] = Field(default=None, index=True)
     """本次请求使用的节点API密钥记录ID"""
+
+    prefix_fingerprint: Optional[str] = Field(
+        default=None,
+        max_length=32,
+        sa_column=Column(VARCHAR, index=True, nullable=True),
+    )
+    """提示词前缀指纹（system+tools+历史消息的 sha256 前 32 位）"""
+
+    affinity_key_hash: Optional[str] = Field(
+        default=None,
+        max_length=16,
+        sa_column=Column(VARCHAR, index=True, nullable=True),
+    )
+    """亲和键哈希（sha256 前 16 位），用于按亲和键聚合命中率"""
+
+    affinity_result: Optional[str] = Field(
+        default=None,
+        max_length=20,
+        sa_column=Column(VARCHAR, nullable=True),
+    )
+    """亲和路由结果：enabled/queue_fallback/disabled/no_affinity_key/no_candidate"""
 
     __table_args__ = (
         ForeignKeyConstraint(["node_id"], ["openaiapi_nodes.id"], name="openaiapi_nodelogs_node_fkey"),

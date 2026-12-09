@@ -1210,6 +1210,125 @@ async def count_node_models(
     return result.one()
 
 
+def _build_node_model_catalog_conditions(
+    *,
+    model_name: Optional[str] = None,
+    model_names: Optional[Sequence[str]] = None,
+    model_type: ModelType | str | None = None,
+    enabled: bool | None = None,
+) -> list:
+    """构建跨节点模型目录查询的公共过滤条件。
+
+    Args:
+        model_name: 模型名称关键字，按包含关系模糊匹配，None 表示不过滤。
+        model_names: 模型名称白名单（如应用准入策略的可用模型），None 表示不限制。
+        model_type: 模型类型过滤，None 表示不过滤。
+        enabled: 启用状态过滤，None 表示不过滤。
+
+    Returns:
+        SQLAlchemy 过滤条件列表，供 select/count 复用保证口径一致。
+    """
+    conditions: list = []
+    if model_name:
+        # 转义 LIKE 通配符，避免用户输入 % 或 _ 被当作模式匹配
+        escaped_keyword = (
+            model_name.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        )
+        conditions.append(NodeModel.model_name.ilike(f'%{escaped_keyword}%', escape='\\'))
+    if model_names is not None:
+        conditions.append(NodeModel.model_name.in_(list(model_names)))
+    if model_type is not None:
+        conditions.append(NodeModel.model_type == _coerce_model_type(model_type))
+    if enabled is not None:
+        conditions.append(NodeModel.enabled == enabled)
+    return conditions
+
+
+async def select_node_model_catalog(
+    *,
+    model_name: Optional[str] = None,
+    model_names: Optional[Sequence[str]] = None,
+    model_type: ModelType | str | None = None,
+    enabled: bool | None = None,
+    orderby: Optional[str] = None,
+    offset: Optional[int] = None,
+    limit: Optional[int] = None,
+    session: AsyncSession,
+) -> List[Tuple[NodeModel, Optional[str]]]:
+    """跨节点分页查询模型目录并关联节点名称（服务端分页）。
+
+    Args:
+        model_name: 模型名称关键字，模糊匹配。
+        model_names: 模型名称白名单（应用准入策略的可用模型），None 表示不限制。
+        model_type: 模型类型过滤。
+        enabled: 启用状态过滤。
+        orderby: 排序表达式（如 "model_name desc"），默认按模型名称升序。
+        offset: 分页偏移。
+        limit: 分页大小。
+        session: 异步数据库会话。
+
+    Returns:
+        (NodeModel 记录, 节点名称) 元组列表；节点被删除时名称为 None。
+    """
+    smts = select(NodeModel, Node.name).outerjoin(Node, NodeModel.node_id == Node.id)
+    conditions = _build_node_model_catalog_conditions(
+        model_name=model_name,
+        model_names=model_names,
+        model_type=model_type,
+        enabled=enabled,
+    )
+    if conditions:
+        smts = smts.where(*conditions)
+    smts = smts.order_by(
+        parse_orderby_column(NodeModel, orderby, NodeModel.model_name.asc()),
+        NodeModel.id.asc(),
+    )
+    if offset is not None:
+        smts = smts.offset(offset)
+    if limit is not None:
+        smts = smts.limit(limit)
+    result = await session.exec(smts)
+    rows = result.all()
+    return [
+        (_normalize_node_model(row[0]), row[1])
+        for row in rows
+        if row[0] is not None
+    ]
+
+
+async def count_node_model_catalog(
+    *,
+    model_name: Optional[str] = None,
+    model_names: Optional[Sequence[str]] = None,
+    model_type: ModelType | str | None = None,
+    enabled: bool | None = None,
+    session: AsyncSession,
+) -> int:
+    """统计跨节点模型目录数量（过滤条件与 select_node_model_catalog 一致）。
+
+    Args:
+        model_name: 模型名称关键字，模糊匹配。
+        model_names: 模型名称白名单，None 表示不限制。
+        model_type: 模型类型过滤。
+        enabled: 启用状态过滤。
+        session: 异步数据库会话。
+
+    Returns:
+        过滤后的模型总数，用于服务端分页的 total 字段。
+    """
+    smts = select(func.count(NodeModel.id))
+    conditions = _build_node_model_catalog_conditions(
+        model_name=model_name,
+        model_names=model_names,
+        model_type=model_type,
+        enabled=enabled,
+    )
+    if conditions:
+        smts = smts.where(*conditions)
+    result = await session.exec(smts)
+    return int(result.one() or 0)
+
+
 def _ensure_uuid_list(values: Sequence[str | UUID]) -> list[UUID]:
     return [UUID(str(val)) if not isinstance(val, UUID) else val for val in values]
 

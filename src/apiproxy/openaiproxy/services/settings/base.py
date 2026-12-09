@@ -118,6 +118,15 @@ class Settings(BaseSettings):
     proxy_strategy: str = "min_expected_latency"
     """代理策略，支持：min_expected_latency、random_choice、round_robin"""
 
+    affinity_routing_enabled: bool = False
+    """亲和路由开关：开启后按提示词前缀亲和键做一致性哈希选节点，复用后端缓存"""
+
+    affinity_prefix_length: int = 256
+    """亲和键中系统提示词与工具定义各取前 N 个字符"""
+
+    affinity_queue_threshold: int = 8
+    """亲和节点未完成请求数超过该阈值时放弃亲和，按现有调度策略选节点"""
+
     refresh_interval: int = 10
     """配置刷新间隔，单位秒"""
 

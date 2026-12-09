@@ -654,7 +654,7 @@ async def create_proxy_node_status_log_entry(
     request_tokens: int,
     response_tokens: int,
     total_tokens: int = 0,
-    cached_tokens: int = 0,
+    cached_tokens: Optional[int] = None,
     stream: bool = False,
     error: bool = False,
     first_response_at: Optional[datetime] = None,
@@ -671,6 +671,9 @@ async def create_proxy_node_status_log_entry(
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
     request_id: Optional[str] = None,
+    prefix_fingerprint: Optional[str] = None,
+    affinity_key_hash: Optional[str] = None,
+    affinity_result: Optional[str] = None,
 ) -> ProxyNodeStatusLog:
     """Create a proxy node status log entry."""
 
@@ -705,6 +708,9 @@ async def create_proxy_node_status_log_entry(
         session_id=session_id,
         run_id=run_id,
         request_id=request_id,
+        prefix_fingerprint=prefix_fingerprint,
+        affinity_key_hash=affinity_key_hash,
+        affinity_result=affinity_result,
         process_id=await get_db_process_id(session)
     )
     session.add(log_entry)
@@ -929,6 +935,9 @@ async def select_proxy_node_status_logs(
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
     request_id: Optional[str] = None,
+    prefix_fingerprint: Optional[str] = None,
+    affinity_key_hash: Optional[str] = None,
+    affinity_result: Optional[str] = None,
     error: Optional[bool] = None,
     abort: Optional[bool] = None,
     stream: Optional[bool] = None,
@@ -1001,6 +1010,21 @@ async def select_proxy_node_status_logs(
             smts = smts.where(ProxyNodeStatusLog.request_id == request_id)
         else:
             smts = smts.where(ProxyNodeStatusLog.request_id.is_(None))
+    if prefix_fingerprint is not None:
+        if prefix_fingerprint:
+            smts = smts.where(ProxyNodeStatusLog.prefix_fingerprint == prefix_fingerprint)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.prefix_fingerprint.is_(None))
+    if affinity_key_hash is not None:
+        if affinity_key_hash:
+            smts = smts.where(ProxyNodeStatusLog.affinity_key_hash == affinity_key_hash)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.affinity_key_hash.is_(None))
+    if affinity_result is not None:
+        if affinity_result:
+            smts = smts.where(ProxyNodeStatusLog.affinity_result == affinity_result)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.affinity_result.is_(None))
 
     if error is not None:
         smts = smts.where(ProxyNodeStatusLog.error == error)
@@ -1051,6 +1075,9 @@ async def count_proxy_node_status_logs(
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
     request_id: Optional[str] = None,
+    prefix_fingerprint: Optional[str] = None,
+    affinity_key_hash: Optional[str] = None,
+    affinity_result: Optional[str] = None,
     error: Optional[bool] = None,
     abort: Optional[bool] = None,
     stream: Optional[bool] = None,
@@ -1127,6 +1154,21 @@ async def count_proxy_node_status_logs(
             smts = smts.where(ProxyNodeStatusLog.request_id == request_id)
         else:
             smts = smts.where(ProxyNodeStatusLog.request_id.is_(None))
+    if prefix_fingerprint is not None:
+        if prefix_fingerprint:
+            smts = smts.where(ProxyNodeStatusLog.prefix_fingerprint == prefix_fingerprint)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.prefix_fingerprint.is_(None))
+    if affinity_key_hash is not None:
+        if affinity_key_hash:
+            smts = smts.where(ProxyNodeStatusLog.affinity_key_hash == affinity_key_hash)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.affinity_key_hash.is_(None))
+    if affinity_result is not None:
+        if affinity_result:
+            smts = smts.where(ProxyNodeStatusLog.affinity_result == affinity_result)
+        else:
+            smts = smts.where(ProxyNodeStatusLog.affinity_result.is_(None))
 
     if start_time is not None:
         smts = smts.where(ProxyNodeStatusLog.start_at >= start_time)
@@ -1148,6 +1190,103 @@ async def count_proxy_node_status_logs(
 
     result = await session.exec(smts)
     return result.one()
+
+
+async def select_cache_hit_stats(
+    *,
+    session: AsyncSession,
+    group_by: str = 'app',
+    ownerapp_id: Optional[str] = None,
+    node_ids: List[UUID] | None = None,
+    model_name: Optional[str] = None,
+    affinity_key_hash: Optional[str] = None,
+    start_time: Optional[datetime] = None,
+    end_time: Optional[datetime] = None,
+    limit: int = 100,
+) -> List[dict]:
+    """按应用/节点/亲和键聚合缓存命中率。
+
+    口径：仅统计后端上报了缓存命中数的业务请求（cached_tokens 非 NULL，含上报 0），
+    排除健康探测，命中率 = sum(cached_tokens) / sum(request_tokens)。
+    """
+    group_columns = {
+        'app': ProxyNodeStatusLog.ownerapp_id,
+        'node': ProxyNodeStatusLog.node_id,
+        'affinity_key': ProxyNodeStatusLog.affinity_key_hash,
+    }
+    if group_by not in group_columns:
+        raise ValueError(f'不支持的聚合维度: {group_by}')
+    group_column = group_columns[group_by]
+
+    total_request_tokens = func.coalesce(
+        func.sum(ProxyNodeStatusLog.request_tokens), 0)
+    stmt = (
+        select(
+            group_column.label('group_key'),
+            func.count(ProxyNodeStatusLog.id).label('request_count'),
+            func.coalesce(func.sum(ProxyNodeStatusLog.cached_tokens),
+                          0).label('cached_tokens'),
+            total_request_tokens.label('request_tokens'),
+        )
+        .where(ProxyNodeStatusLog.cached_tokens.is_not(None))
+        .where(ProxyNodeStatusLog.action != RequestAction.healthcheck)
+        .group_by(group_column)
+        .order_by(total_request_tokens.desc())
+        .limit(limit)
+    )
+
+    if ownerapp_id is not None:
+        if ownerapp_id:
+            stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id == ownerapp_id)
+        else:
+            stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id.is_(None))
+    if node_ids:
+        stmt = stmt.where(ProxyNodeStatusLog.node_id.in_(node_ids))
+    if model_name is not None:
+        if model_name:
+            stmt = stmt.where(ProxyNodeStatusLog.model_name == model_name)
+        else:
+            stmt = stmt.where(ProxyNodeStatusLog.model_name.is_(None))
+    if affinity_key_hash is not None:
+        if affinity_key_hash:
+            stmt = stmt.where(
+                ProxyNodeStatusLog.affinity_key_hash == affinity_key_hash)
+        else:
+            stmt = stmt.where(ProxyNodeStatusLog.affinity_key_hash.is_(None))
+    if start_time is not None:
+        stmt = stmt.where(ProxyNodeStatusLog.start_at >= start_time)
+    if end_time is not None:
+        stmt = stmt.where(ProxyNodeStatusLog.start_at <= end_time)
+
+    result = await session.exec(stmt)
+    stats: List[dict] = []
+    for group_key, request_count, cached_tokens, request_tokens in result.all():
+        cached_tokens = int(cached_tokens or 0)
+        request_tokens = int(request_tokens or 0)
+        stats.append({
+            'group_key': str(group_key) if group_key is not None else None,
+            'request_count': int(request_count),
+            'cached_tokens': cached_tokens,
+            'request_tokens': request_tokens,
+            'hit_rate': cached_tokens / request_tokens if request_tokens > 0 else 0.0,
+        })
+    return stats
+
+
+async def select_node_names(
+    *,
+    session: AsyncSession,
+    node_ids: List[UUID],
+) -> dict[UUID, str]:
+    """按节点ID批量查询节点显示名称，名称为空时回退为节点地址。
+
+    用于缓存命中统计在分组后补充节点名称，避免日志大表关联节点表。
+    """
+    if not node_ids:
+        return {}
+    stmt = select(Node.id, Node.name, Node.url).where(Node.id.in_(node_ids))
+    result = await session.exec(stmt)
+    return {node_id: name or url for node_id, name, url in result.all()}
 
 
 async def delete_proxy_node_status_logs_by_node_ids(

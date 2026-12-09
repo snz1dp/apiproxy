@@ -28,7 +28,9 @@
         "APIPROXY_LOG_LEVEL": "info",
         "APIPROXY_LOG_DIR": "${workspaceFolder}/src/apiproxy/temp",
         "APIPROXY_DATABASE_ECHO": "false",
-        "APIPROXY_APIKEYS": "changeme"
+        "APIPROXY_APIKEYS": "snz1dp9527",
+        "APIPROXY_AFFINITY_ROUTING_ENABLED": "true",
+        "APIPROXY_AFFINITY_QUEUE_THRESHOLD": "2"
       },
       "envFile": "${workspaceFolder}/src/apiproxy/.env.local"
     },

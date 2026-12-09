@@ -660,3 +660,73 @@ def iter_anthropic_sse_from_openai(raw_stream: Iterable[Any], *, model_name: Opt
         },
     )
     yield emit_event('message_stop', {'type': 'message_stop'})
+
+
+def _contains_cache_control(value: Any) -> bool:
+    """递归检测请求体任意位置是否已存在客户端显式缓存断点。"""
+    if isinstance(value, dict):
+        if 'cache_control' in value:
+            return True
+        return any(_contains_cache_control(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_cache_control(item) for item in value)
+    return False
+
+
+def _mark_cache_breakpoint(block: Dict[str, Any]) -> Dict[str, Any]:
+    marked = dict(block)
+    marked['cache_control'] = {'type': 'ephemeral'}
+    return marked
+
+
+def inject_anthropic_cache_breakpoints(request_body: Dict[str, Any]) -> Dict[str, Any]:
+    """为Anthropic请求体注入至多3个显式缓存断点（写时复制，不修改原请求体）。
+
+    断点位置：最后一个工具定义、最后一个system块、最后一条消息的最后一个内容块。
+    客户端任意位置已带cache_control时原样返回，尊重客户端自身的缓存策略。
+    """
+    if not isinstance(request_body, dict):
+        return request_body
+    if _contains_cache_control(request_body):
+        return request_body
+
+    result = dict(request_body)
+
+    tools = result.get('tools')
+    if isinstance(tools, list) and tools and isinstance(tools[-1], dict):
+        new_tools = list(tools)
+        new_tools[-1] = _mark_cache_breakpoint(new_tools[-1])
+        result['tools'] = new_tools
+
+    system = result.get('system')
+    if isinstance(system, str) and system:
+        result['system'] = [{
+            'type': 'text',
+            'text': system,
+            'cache_control': {'type': 'ephemeral'},
+        }]
+    elif isinstance(system, list) and system and isinstance(system[-1], dict):
+        new_system = list(system)
+        new_system[-1] = _mark_cache_breakpoint(new_system[-1])
+        result['system'] = new_system
+
+    messages = result.get('messages')
+    if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
+        last_message = messages[-1]
+        content = last_message.get('content')
+        new_content: Optional[list] = None
+        if isinstance(content, str) and content:
+            new_content = [{
+                'type': 'text',
+                'text': content,
+                'cache_control': {'type': 'ephemeral'},
+            }]
+        elif isinstance(content, list) and content and isinstance(content[-1], dict):
+            new_content = list(content)
+            new_content[-1] = _mark_cache_breakpoint(new_content[-1])
+        if new_content is not None:
+            new_messages = list(messages)
+            new_messages[-1] = {**last_message, 'content': new_content}
+            result['messages'] = new_messages
+
+    return result

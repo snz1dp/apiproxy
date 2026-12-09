@@ -7,6 +7,7 @@ from uuid import UUID
 import orjson
 import pytest
 from httpx import ASGITransport, AsyncClient
+from starlette.background import BackgroundTask
 
 from openaiproxy.api.utils import AccessKeyContext, check_access_key
 from openaiproxy.services.database.models.node.model import ModelType, ProtocolType
@@ -22,6 +23,7 @@ class DummyCompletionsNodeProxyService:
         *,
         get_node_url_results: Optional[list[Optional[str]]] = None,
         response_payloads: Optional[list[dict]] = None,
+        stream_chunks: Optional[list[bytes]] = None,
         status: Optional[dict[str, SimpleNamespace]] = None,
     ) -> None:
         default_payload = {
@@ -39,6 +41,7 @@ class DummyCompletionsNodeProxyService:
         }
         self.get_node_url_results = list(get_node_url_results or ['http://node.example.com'])
         self.response_payloads = list(response_payloads or [default_payload])
+        self.stream_chunks = list(stream_chunks or [])
         self.status = status or {
             'http://node.example.com': SimpleNamespace(
                 protocol_type=ProtocolType.openai,
@@ -73,6 +76,9 @@ class DummyCompletionsNodeProxyService:
         )
         return None
 
+    def build_affinity_key(self, request_body, session_id):
+        return None
+
     def get_node_url(
         self,
         model_name: str,
@@ -81,6 +87,8 @@ class DummyCompletionsNodeProxyService:
         request_protocol: ProtocolType = ProtocolType.openai,
         allow_cross_protocol: bool = False,
         exclude_node_urls: Optional[set[str]] = None,
+        affinity_key: Optional[str] = None,
+        affinity_report: Optional[dict] = None,
     ) -> Optional[str]:
         self.get_node_url_calls.append(
             {
@@ -89,6 +97,7 @@ class DummyCompletionsNodeProxyService:
                 'request_protocol': request_protocol,
                 'allow_cross_protocol': allow_cross_protocol,
                 'exclude_node_urls': set(exclude_node_urls or ()),
+                'affinity_key': affinity_key,
             }
         )
         if self.get_node_url_results:
@@ -106,9 +115,10 @@ class DummyCompletionsNodeProxyService:
         self.pre_call_calls.append({'node_url': node_url, **kwargs})
         return SimpleNamespace(
             first_response_time=None,
-            request_tokens=None,
+            request_tokens=kwargs.get('request_count'),
             response_tokens=None,
             total_tokens=None,
+            cached_tokens=None,
             error=False,
             error_message=None,
             error_stack=None,
@@ -148,6 +158,33 @@ class DummyCompletionsNodeProxyService:
         )
         payload = self.response_payloads.pop(0) if len(self.response_payloads) > 1 else self.response_payloads[0]
         return orjson.dumps(payload).decode('utf-8')
+
+    def stream_generate(
+        self,
+        request_payload,
+        node_url: str,
+        endpoint: str,
+        api_key: Optional[str],
+        *,
+        request_context=None,
+        protocol_type: ProtocolType,
+        request_proxy_url: Optional[str] = None,
+    ):
+        del request_context
+        self.generate_calls.append(
+            {
+                'request_payload': request_payload,
+                'node_url': node_url,
+                'endpoint': endpoint,
+                'api_key': api_key,
+                'protocol_type': protocol_type,
+                'request_proxy_url': request_proxy_url,
+            }
+        )
+        return iter(self.stream_chunks)
+
+    def create_background_tasks(self, node_url: str, request_ctx):
+        return BackgroundTask(self.post_call, node_url, request_ctx)
 
     def cleanup_backend_capacity_exhausted_attempt(self, node_url: str, request_ctx, payload) -> None:
         self.cleanup_calls.append({'node_url': node_url, 'request_ctx': request_ctx, 'payload': payload})
@@ -250,6 +287,84 @@ async def test_chat_completions_retries_next_node_when_backend_capacity_is_exhau
     assert nodeproxy.cleanup_calls[0]['node_url'] == 'http://node-a.example.com'
     assert len(nodeproxy.post_call_calls) == 1
     assert nodeproxy.post_call_calls[0]['node_url'] == 'http://node-b.example.com'
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_uses_llama_timings_for_non_stream_token_counts(runtime_client_factory):
+    nodeproxy = DummyCompletionsNodeProxyService(response_payloads=[{
+        'id': 'chatcmpl-llama',
+        'object': 'chat.completion',
+        'model': 'Qwen4-35B-A3B',
+        'choices': [{
+            'index': 0,
+            'message': {'role': 'assistant', 'content': '。'},
+            'finish_reason': 'stop',
+        }],
+        'timings': {'cache_n': 86730, 'prompt_n': 266, 'predicted_n': 541},
+    }])
+    client, app = await runtime_client_factory(
+        nodeproxy=nodeproxy,
+        effective_allowed_models=['Qwen4-35B-A3B'],
+    )
+
+    try:
+        response = await client.post(
+            '/v1/chat/completions',
+            json={
+                'model': 'Qwen4-35B-A3B',
+                'messages': [{'role': 'user', 'content': 'hello'}],
+            },
+        )
+    finally:
+        await client.aclose()
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    request_ctx = nodeproxy.post_call_calls[0]['request_ctx']
+    assert request_ctx.request_tokens == 86996
+    assert request_ctx.cached_tokens == 86730
+    assert request_ctx.response_tokens == 541
+    assert request_ctx.total_tokens == 87537
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_uses_llama_timings_for_stream_token_counts(runtime_client_factory):
+    final_chunk = orjson.dumps({
+        'id': 'chatcmpl-llama',
+        'object': 'chat.completion.chunk',
+        'model': 'Qwen4-35B-A3B',
+        'choices': [{'finish_reason': 'stop', 'index': 0, 'delta': {}}],
+        'timings': {'cache_n': 86730, 'prompt_n': 266, 'predicted_n': 541},
+    })
+    nodeproxy = DummyCompletionsNodeProxyService(stream_chunks=[
+        b'data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"."}}]}\n\n',
+        b'data: ' + final_chunk + b'\n\n',
+        b'data: [DONE]\n\n',
+    ])
+    client, app = await runtime_client_factory(
+        nodeproxy=nodeproxy,
+        effective_allowed_models=['Qwen4-35B-A3B'],
+    )
+
+    try:
+        response = await client.post(
+            '/v1/chat/completions',
+            json={
+                'model': 'Qwen4-35B-A3B',
+                'messages': [{'role': 'user', 'content': 'hello'}],
+                'stream': True,
+            },
+        )
+    finally:
+        await client.aclose()
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    request_ctx = nodeproxy.post_call_calls[0]['request_ctx']
+    assert request_ctx.request_tokens == 86996
+    assert request_ctx.cached_tokens == 86730
+    assert request_ctx.response_tokens == 541
+    assert request_ctx.total_tokens == 87537
 
 
 @pytest.mark.asyncio
