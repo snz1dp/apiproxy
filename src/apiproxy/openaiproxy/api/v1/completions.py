@@ -261,7 +261,7 @@ def _finalize_token_counts(
     completion_tokens = _estimate_tokens(completion_text, model_name)
     existing_response = request_ctx.response_tokens if isinstance(
         getattr(request_ctx, 'response_tokens', None), int) else None
-    if completion_tokens > 0 and (existing_response is None or existing_response <= 0):
+    if completion_tokens > 0 and existing_response is None:
         request_ctx.response_tokens = completion_tokens
         existing_response = completion_tokens
 
@@ -460,8 +460,8 @@ def _extract_usage_cached_tokens(usage: Dict[str, Any]) -> Optional[int]:
 def extract_cached_tokens(payload: Any) -> Optional[int]:
     """从响应 payload 中提取缓存命中量。
 
-    依次识别 timings.cache_n（llama.cpp）、usage.cache_read_input_tokens
-    （Anthropic）、usage.prompt_cache_hit_tokens（DeepSeek）、
+    依次识别 timings.cache_n + prompt_n（llama.cpp，二者齐全才采用 cache_n）、
+    usage.cache_read_input_tokens（Anthropic）、usage.prompt_cache_hit_tokens（DeepSeek）、
     usage.prompt_tokens_details.cached_tokens（OpenAI）。
     后端未返回命中量时返回 None。
     """
@@ -469,19 +469,46 @@ def extract_cached_tokens(payload: Any) -> Optional[int]:
         return None
     timings = payload.get('timings')
     if isinstance(timings, dict):
-        value = _safe_int(timings.get('cache_n'))
-        if value is not None:
-            return value
+        cache_n = _safe_int(timings.get('cache_n'))
+        prompt_n = _safe_int(timings.get('prompt_n'))
+        if (cache_n is not None and cache_n >= 0
+                and prompt_n is not None and prompt_n >= 0):
+            return cache_n
     usage = payload.get('usage')
     if isinstance(usage, dict):
         return _extract_usage_cached_tokens(usage)
     return None
 
 
-def _apply_payload_cached_tokens(request_ctx: Any, payload: Any) -> None:
+def _apply_payload_token_counts(request_ctx: Any, payload: Any) -> None:
+    """llama.cpp timings 仅在 usage 未上报时覆盖本地 token 估算。"""
     cached_tokens = extract_cached_tokens(payload)
     if cached_tokens is not None:
         request_ctx.cached_tokens = cached_tokens
+
+    if not isinstance(payload, dict):
+        return
+    timings = payload.get('timings')
+    if not isinstance(timings, dict):
+        return
+
+    prompt_n = _safe_int(timings.get('prompt_n'))
+    cache_n = _safe_int(timings.get('cache_n'))
+    if (prompt_n is not None and prompt_n >= 0
+            and not getattr(request_ctx, 'request_tokens_from_usage', False)):
+        cached_prompt_n = cache_n if cache_n is not None and cache_n > 0 else 0
+        request_ctx.request_tokens = cached_prompt_n + prompt_n
+
+    predicted_n = _safe_int(timings.get('predicted_n'))
+    if (predicted_n is not None and predicted_n >= 0
+            and not getattr(request_ctx, 'response_tokens_from_usage', False)):
+        request_ctx.response_tokens = predicted_n
+
+    req_tokens = request_ctx.request_tokens if isinstance(
+        request_ctx.request_tokens, int) else 0
+    resp_tokens = request_ctx.response_tokens if isinstance(
+        request_ctx.response_tokens, int) else 0
+    request_ctx.total_tokens = req_tokens + resp_tokens
 
 
 def _apply_affinity_to_context(
@@ -532,6 +559,7 @@ def _apply_usage_to_context(request_ctx: Any, usage: Dict[str, Any]) -> None:
         request_ctx.cached_tokens = cached_tokens
     if prompt_value is not None and prompt_value >= 0:
         request_ctx.request_tokens = prompt_value
+        request_ctx.request_tokens_from_usage = True
 
     response_value: Optional[int] = None
     response_source: Optional[str] = None
@@ -562,6 +590,7 @@ def _apply_usage_to_context(request_ctx: Any, usage: Dict[str, Any]) -> None:
 
     if response_value is not None and response_value >= 0:
         request_ctx.response_tokens = response_value
+        request_ctx.response_tokens_from_usage = True
 
     # total_tokens 始终通过 request + response 计算，保证恒等式
     req_tokens = request_ctx.request_tokens if isinstance(
@@ -1079,7 +1108,7 @@ async def chat_completions_v1(
                                     if isinstance(usage_payload, dict):
                                         _apply_usage_to_context(
                                             attempt.request_ctx, usage_payload)
-                                    _apply_payload_cached_tokens(
+                                    _apply_payload_token_counts(
                                         attempt.request_ctx, payload_obj)
                                 message, stack = _extract_backend_error(
                                     payload_obj)
@@ -1207,7 +1236,7 @@ async def chat_completions_v1(
             if isinstance(payload, dict):
                 if usage is None:
                     _apply_usage_to_context(attempt.request_ctx, payload)
-                _apply_payload_cached_tokens(attempt.request_ctx, payload)
+                _apply_payload_token_counts(attempt.request_ctx, payload)
                 completion_segments: List[str] = []
                 _append_response_text(
                     payload, completion_segments, is_chat=True)
@@ -1417,7 +1446,7 @@ async def completions_v1(
                                     if isinstance(usage_payload, dict):
                                         _apply_usage_to_context(
                                             attempt.request_ctx, usage_payload)
-                                    _apply_payload_cached_tokens(
+                                    _apply_payload_token_counts(
                                         attempt.request_ctx, payload_obj)
                                 message, stack = _extract_backend_error(
                                     payload_obj)
@@ -1539,7 +1568,7 @@ async def completions_v1(
             if isinstance(payload, dict):
                 if usage is None:
                     _apply_usage_to_context(attempt.request_ctx, payload)
-                _apply_payload_cached_tokens(attempt.request_ctx, payload)
+                _apply_payload_token_counts(attempt.request_ctx, payload)
                 completion_segments: List[str] = []
                 _append_response_text(
                     payload, completion_segments, is_chat=False)

@@ -14,7 +14,7 @@ from openaiproxy.api.utils import AccessKeyContext, check_access_key
 from openaiproxy.api.v1.completions import (
     _apply_affinity_to_context,
     _apply_backend_error_info,
-    _apply_payload_cached_tokens,
+    _apply_payload_token_counts,
     _apply_usage_to_context,
     _build_backend_json_response,
     _estimate_tokens,
@@ -121,9 +121,9 @@ def _apply_responses_usage_to_context(request_ctx: Any, payload: Any) -> None:
         response_usage = response_obj.get('usage')
         if isinstance(response_usage, dict):
             _apply_usage_to_context(request_ctx, response_usage)
-        _apply_payload_cached_tokens(request_ctx, response_obj)
+        _apply_payload_token_counts(request_ctx, response_obj)
 
-    _apply_payload_cached_tokens(request_ctx, payload)
+    _apply_payload_token_counts(request_ctx, payload)
 
 
 def _extract_responses_error(payload: Any) -> tuple[Optional[str], Optional[str]]:

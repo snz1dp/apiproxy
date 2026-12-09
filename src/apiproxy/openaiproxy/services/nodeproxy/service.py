@@ -308,6 +308,8 @@ class _RequestContext:
     response_tokens: Optional[int] = None
     total_tokens: Optional[int] = None
     cached_tokens: Optional[int] = None
+    request_tokens_from_usage: bool = False
+    response_tokens_from_usage: bool = False
     stream: bool = False
     log_id: Optional[UUID] = None
     error: bool = False

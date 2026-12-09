@@ -205,6 +205,21 @@ graph LR
 - 节点开启开关后，发往该节点的对话请求从第二个请求起命中缓存。（待真实 anthropic 节点联调确认）
 - 节点未开启开关时，请求体与改动前逐字节一致。（集成测试已验证）
 
+### 批次 4：llama.cpp timings token 统计修复（2026-12-09，用户确认实施）
+
+**已确认口径**
+- 实测响应只有 `timings`、没有 `usage` 时，现状将 `cache_n` 写入 `cached_tokens`，但 `request_tokens` 仍保留入口的 tiktoken/cl100k_base 估算，导致缓存命中量大于输入量。
+- `usage.prompt_tokens` / `input_tokens` 等真实用量优先；缺失时以 `cache_n + prompt_n` 作为输入总量，以 `predicted_n` 作为输出量，均覆盖本地估算。
+- `cached_tokens` 继续取 `cache_n`，不重复加减；`total_tokens` 始终保持 `request_tokens + response_tokens`。
+- 补充口径（2026-12-09 用户确认）：只有 `cache_n`、缺少有效 `prompt_n` 时不得采用该缓存量，避免再次形成缓存大于输入；此时可回退到 `usage` 的缓存字段，否则记为未上报。
+
+**改动与测试**
+- 在共享响应解析函数中补齐 llama.cpp `timings.prompt_n`、`predicted_n`，并记录用量来源，避免流式后到的 timings 覆盖已上报的 usage。
+- 使用实测数值（cache_n=86730、prompt_n=266、predicted_n=541）验证 request=86996、cached=86730、response=541、total=87537。
+- 覆盖 usage 优先、0 值、字段缺失及无 usage 兜底；回归现有 token 恒等式与缓存观测测试。
+
+**实施结果（2026-12-09）**：共享解析函数已补齐 timings 输入/输出统计，缺少 prompt_n 时不采用 cache_n；chat 流式与非流式端点均按实测值验证通过，缓存观测、token 恒等式及 completions/responses/anthropic 相关回归共 76 项全部通过。
+
 ## 五、回退方案
 
 - 关闭亲和开关，或关闭节点上的“启用 Anthropic 缓存”开关，即恢复现有行为，不需要回滚代码。

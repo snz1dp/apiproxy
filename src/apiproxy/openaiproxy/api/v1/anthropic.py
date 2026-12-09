@@ -19,7 +19,7 @@ from openaiproxy.api.utils import AccessKeyContext, check_access_key
 from openaiproxy.api.v1.completions import (
     _apply_affinity_to_context,
     _apply_backend_error_info,
-    _apply_payload_cached_tokens,
+    _apply_payload_token_counts,
     _apply_usage_to_context,
     _build_backend_json_response,
     _prepare_proxy_attempt,
@@ -435,7 +435,7 @@ async def anthropic_messages(
                             if isinstance(usage_payload, dict):
                                 _apply_usage_to_context(
                                     attempt.request_ctx, usage_payload)
-                            _apply_payload_cached_tokens(
+                            _apply_payload_token_counts(
                                 attempt.request_ctx, payload_obj)
                             message, stack = _extract_backend_error(
                                 payload_obj)
@@ -546,7 +546,7 @@ async def anthropic_messages(
         usage = payload.get('usage') if isinstance(payload, dict) else None
         if isinstance(usage, dict):
             _apply_usage_to_context(attempt.request_ctx, usage)
-        _apply_payload_cached_tokens(attempt.request_ctx, payload)
+        _apply_payload_token_counts(attempt.request_ctx, payload)
         _finalize_token_counts(
             request_ctx=attempt.request_ctx,
             prompt_estimate=prompt_token_estimate,

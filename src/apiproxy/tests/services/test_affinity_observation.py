@@ -11,7 +11,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from openaiproxy.api.v1.completions import (
     _apply_affinity_to_context,
-    _apply_payload_cached_tokens,
+    _apply_payload_token_counts,
     _apply_usage_to_context,
     extract_cached_tokens,
 )
@@ -57,7 +57,10 @@ def _ctx():
 # ---------------------------------------------------------------------------
 
 def test_llama_cpp_timings_cache_n_first():
-    payload = {'timings': {'cache_n': 128}, 'usage': {'prompt_tokens_details': {'cached_tokens': 64}}}
+    payload = {
+        'timings': {'cache_n': 128, 'prompt_n': 10},
+        'usage': {'prompt_tokens_details': {'cached_tokens': 64}},
+    }
     assert extract_cached_tokens(payload) == 128
 
 
@@ -75,7 +78,7 @@ def test_openai_prompt_tokens_details_cached_tokens():
 
 def test_reported_zero_is_kept():
     assert extract_cached_tokens({'usage': {'prompt_cache_hit_tokens': 0}}) == 0
-    assert extract_cached_tokens({'timings': {'cache_n': 0}}) == 0
+    assert extract_cached_tokens({'timings': {'cache_n': 0, 'prompt_n': 10}}) == 0
 
 
 def test_missing_hit_amount_returns_none():
@@ -87,10 +90,96 @@ def test_missing_hit_amount_returns_none():
 
 def test_apply_payload_keeps_none_when_unreported():
     ctx = _ctx()
-    _apply_payload_cached_tokens(ctx, {'usage': {'prompt_tokens': 10}})
+    _apply_payload_token_counts(ctx, {'usage': {'prompt_tokens': 10}})
     assert ctx.cached_tokens is None
-    _apply_payload_cached_tokens(ctx, {'usage': {'prompt_cache_hit_tokens': 0}})
+    _apply_payload_token_counts(ctx, {'usage': {'prompt_cache_hit_tokens': 0}})
     assert ctx.cached_tokens == 0
+
+
+def test_llama_cpp_timings_replace_local_estimates():
+    ctx = _ctx()
+    ctx.request_tokens = 64374
+    ctx.response_tokens = 400
+    _apply_payload_token_counts(ctx, {
+        'choices': [{'finish_reason': 'stop', 'index': 0, 'delta': {}}],
+        'timings': {
+            'cache_n': 86730,
+            'prompt_n': 266,
+            'predicted_n': 541,
+        },
+    })
+
+    assert ctx.request_tokens == 86996
+    assert ctx.cached_tokens == 86730
+    assert ctx.response_tokens == 541
+    assert ctx.total_tokens == 87537
+
+
+@pytest.mark.parametrize('usage_first', [True, False])
+def test_usage_has_priority_over_timings_regardless_of_chunk_order(usage_first):
+    ctx = _ctx()
+    ctx.request_tokens = 64374
+    ctx.response_tokens = 400
+    usage = {'prompt_tokens': 87000, 'completion_tokens': 550}
+    payload = {'timings': {'cache_n': 86730, 'prompt_n': 266, 'predicted_n': 541}}
+
+    if usage_first:
+        _apply_usage_to_context(ctx, usage)
+        _apply_payload_token_counts(ctx, payload)
+    else:
+        _apply_payload_token_counts(ctx, payload)
+        _apply_usage_to_context(ctx, usage)
+
+    assert ctx.request_tokens == 87000
+    assert ctx.cached_tokens == 86730
+    assert ctx.response_tokens == 550
+    assert ctx.total_tokens == 87550
+
+
+def test_llama_cpp_zero_counts_are_not_replaced_by_estimates():
+    from openaiproxy.api.v1.completions import _finalize_token_counts
+
+    ctx = _ctx()
+    ctx.request_tokens = 100
+    ctx.response_tokens = 50
+    _apply_payload_token_counts(ctx, {
+        'timings': {'cache_n': 0, 'prompt_n': 0, 'predicted_n': 0},
+    })
+    _finalize_token_counts(
+        request_ctx=ctx,
+        prompt_estimate=100,
+        completion_segments=['local estimate'],
+        model_name='Qwen4-35B-A3B',
+    )
+
+    assert ctx.request_tokens == 0
+    assert ctx.cached_tokens == 0
+    assert ctx.response_tokens == 0
+    assert ctx.total_tokens == 0
+
+
+def test_llama_cpp_missing_prompt_n_discards_cache_count():
+    ctx = _ctx()
+    ctx.request_tokens = 100
+    ctx.response_tokens = 50
+    _apply_payload_token_counts(ctx, {
+        'timings': {'cache_n': 80, 'predicted_n': 60},
+    })
+
+    assert ctx.request_tokens == 100
+    assert ctx.cached_tokens is None
+    assert ctx.response_tokens == 60
+    assert ctx.total_tokens == 160
+
+
+def test_llama_cpp_incomplete_timings_falls_back_to_usage_cache_count():
+    ctx = _ctx()
+    _apply_payload_token_counts(ctx, {
+        'timings': {'cache_n': 80},
+        'usage': {'prompt_tokens_details': {'cached_tokens': 64}},
+    })
+
+    assert ctx.cached_tokens == 64
 
 
 # ---------------------------------------------------------------------------
