@@ -345,7 +345,7 @@ async def list_model_service_request_logs(
 )
 async def list_cache_hit_stats(
     group_by: Annotated[str, Query(description="聚合维度,app/node/affinity_key")] = "app",
-    ownerapp_id: Optional[str] = None,
+    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,传入空值表示无可见应用")] = None,
     node_id: Optional[UUID] = None,
     model_name: Optional[str] = None,
     affinity_key_hash: Optional[str] = None,
@@ -368,10 +368,26 @@ async def list_cache_hit_stats(
         )
 
     range_start, range_end = _parse_date_range(start_date, end_date)
+
+    normalized_ownerapp_ids = None
+    if ownerapp_ids is not None:
+        normalized_ownerapp_ids = [
+            value for value in
+            (_normalize_optional_str(item) for item in ownerapp_ids)
+            if value
+        ]
+        if not normalized_ownerapp_ids:
+            # 显式传入空集合表示无可见应用，直接返回空统计
+            return CacheHitStatsResponse(
+                group_by=group_by,
+                items=[],
+                affinity_routing_enabled=get_settings_service().settings.affinity_routing_enabled,
+            )
+
     items = await select_cache_hit_stats(
         session=session,
         group_by=group_by,
-        ownerapp_id=_normalize_optional_str(ownerapp_id),
+        ownerapp_ids=normalized_ownerapp_ids,
         node_ids=[node_id] if node_id else None,
         model_name=_normalize_optional_str(model_name),
         affinity_key_hash=_normalize_optional_str(affinity_key_hash),

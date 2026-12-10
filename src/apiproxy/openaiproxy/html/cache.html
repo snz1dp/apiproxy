@@ -128,7 +128,7 @@ async function query() {
   const params = new URLSearchParams({ group_by: dim, limit: $('fLimit').value || '100' });
   if ($('startDate').value) params.set('start_date', $('startDate').value);
   if ($('endDate').value) params.set('end_date', $('endDate').value);
-  if ($('fApp').value.trim()) params.set('ownerapp_id', $('fApp').value.trim());
+  if ($('fApp').value.trim()) params.set('ownerapp_ids', $('fApp').value.trim());
   if ($('fModel').value.trim()) params.set('model_name', $('fModel').value.trim());
   if ($('fNode').value.trim()) params.set('node_id', $('fNode').value.trim());
   if ($('fKey').value.trim()) params.set('affinity_key_hash', $('fKey').value.trim());

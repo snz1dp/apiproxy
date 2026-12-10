@@ -438,7 +438,7 @@ async def test_cache_hit_stats_excludes_unreported(session: AsyncSession):
         await session.commit()
 
         stats = await select_cache_hit_stats(
-            session=session, group_by='app', ownerapp_id=app_id)
+            session=session, group_by='app', ownerapp_ids=[app_id])
         assert len(stats) == 1
         item = stats[0]
         assert item['group_key'] == app_id
@@ -522,14 +522,14 @@ async def test_cache_hit_stats_group_by_affinity_key(session: AsyncSession):
         await session.commit()
 
         stats = await select_cache_hit_stats(
-            session=session, group_by='affinity_key', ownerapp_id=app_id)
+            session=session, group_by='affinity_key', ownerapp_ids=[app_id])
         by_key = {item['group_key']: item for item in stats}
         assert by_key['a' * 16]['request_count'] == 2
         assert by_key['a' * 16]['hit_rate'] == pytest.approx(0.5)
         assert by_key['b' * 16]['hit_rate'] == 0.0
 
         node_stats = await select_cache_hit_stats(
-            session=session, group_by='node', ownerapp_id=app_id)
+            session=session, group_by='node', ownerapp_ids=[app_id])
         assert len(node_stats) == 1
         assert node_stats[0]['group_key'] == str(node.id)
         assert node_stats[0]['request_count'] == 3

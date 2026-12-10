@@ -1196,7 +1196,7 @@ async def select_cache_hit_stats(
     *,
     session: AsyncSession,
     group_by: str = 'app',
-    ownerapp_id: Optional[str] = None,
+    ownerapp_ids: Optional[List[str]] = None,
     node_ids: List[UUID] | None = None,
     model_name: Optional[str] = None,
     affinity_key_hash: Optional[str] = None,
@@ -1235,11 +1235,8 @@ async def select_cache_hit_stats(
         .limit(limit)
     )
 
-    if ownerapp_id is not None:
-        if ownerapp_id:
-            stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id == ownerapp_id)
-        else:
-            stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id.is_(None))
+    if ownerapp_ids is not None:
+        stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id.in_(ownerapp_ids))
     if node_ids:
         stmt = stmt.where(ProxyNodeStatusLog.node_id.in_(node_ids))
     if model_name is not None:
