@@ -174,6 +174,63 @@ async def test_cache_hit_stats_affinity_result_includes_label(api_client):
     assert items[0]["unreported_count"] == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ownerapp_ids", "expected_count"),
+    [
+        ("app-cached-api", 1),
+        ("other-app,app-cached-api", 1),
+        ("other-app , ,app-cached-api", 1),
+        ("other-app", 0),
+        (" , ", 0),
+    ],
+)
+async def test_cache_hit_stats_accepts_comma_separated_ownerapp_ids(api_client, ownerapp_ids, expected_count):
+    """验证缓存命中统计的 ownerapp_ids 支持逗号分隔，显式传入无有效值时返回空统计。"""
+    client, clean_session = api_client
+    await _seed_log_with_cached_tokens(clean_session)
+
+    resp = await client.get(
+        "/request-logs/cache-hit-stats",
+        params={
+            "ownerapp_ids": ownerapp_ids,
+            "start_date": "2000-01-01",
+            "end_date": "2099-12-31",
+        },
+    )
+    assert resp.status_code == 200
+    assert len(resp.json()["items"]) == expected_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [
+        [("ownerapp_ids", "app-cached-api")],
+        [("ownerapp_ids", "other-app,app-cached-api")],
+        [("ownerapp_ids", "other-app"), ("ownerapp_ids", "app-cached-api")],
+    ],
+)
+async def test_daily_cache_usage_accepts_comma_separated_ownerapp_ids(api_client, params):
+    """验证每日缓存趋势的 ownerapp_ids 兼容逗号分隔、重复传参和两者混用。"""
+    client, clean_session = api_client
+    await _seed_log_with_cached_tokens(clean_session)
+
+    resp = await client.get("/request-logs/daily-cache-usage", params=params)
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert len(items) == 1
+    assert items[0]["call_count"] == 1
+    assert items[0]["cached_tokens"] == 80
+
+    resp = await client.get(
+        "/request-logs/daily-cache-usage",
+        params=[("ownerapp_ids", "other-app")],
+    )
+    assert resp.status_code == 200
+    assert resp.json()["items"] == []
+
+
 # ── 日度用量 API（实时聚合） ──────────────────────────────────
 
 

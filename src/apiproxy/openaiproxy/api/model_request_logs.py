@@ -83,6 +83,19 @@ def _parse_csv_values(values: Optional[str]) -> Optional[list[str]]:
     return parsed_values or None
 
 
+def _normalize_ownerapp_ids(values: Optional[list[str]]) -> Optional[list[str]]:
+    """归一化应用ID列表，每个参数值内再用逗号拆分；未传返回 None，传了但没有有效值返回空列表。"""
+    if values is None:
+        return None
+    normalized: list[str] = []
+    for item in values:
+        for part in item.split(","):
+            part = part.strip()
+            if part:
+                normalized.append(part)
+    return normalized
+
+
 def _today_start() -> datetime:
     """获取当天00:00的时区感知时间。"""
 
@@ -381,7 +394,7 @@ async def list_model_service_request_logs(
 )
 async def list_cache_hit_stats(
     group_by: Annotated[str, Query(description="聚合维度,app/node/affinity_key/affinity_result")] = "app",
-    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,传入空值表示无可见应用")] = None,
+    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,可重复传参或用逗号分隔,传入空值表示无可见应用")] = None,
     node_id: Optional[UUID] = None,
     model_name: Optional[str] = None,
     affinity_key_hash: Optional[str] = None,
@@ -406,15 +419,9 @@ async def list_cache_hit_stats(
 
     range_start, range_end = _parse_date_range(start_date, end_date)
 
-    normalized_ownerapp_ids = None
-    if ownerapp_ids is not None:
-        normalized_ownerapp_ids = [
-            value for value in
-            (_normalize_optional_str(item) for item in ownerapp_ids)
-            if value
-        ]
-        if not normalized_ownerapp_ids:
-            # 显式传入空集合表示无可见应用，直接返回空统计
+    normalized_ownerapp_ids = _normalize_ownerapp_ids(ownerapp_ids)
+    if ownerapp_ids is not None and not normalized_ownerapp_ids:
+        # 显式传入空集合表示无可见应用，直接返回空统计
             return CacheHitStatsResponse(
                 group_by=group_by,
                 items=[],
@@ -455,7 +462,7 @@ async def list_cache_hit_stats(
     summary="按天统计缓存用量趋势",
 )
 async def list_daily_cache_usage(
-    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,传入空值表示无可见应用")] = None,
+    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,可重复传参或用逗号分隔,传入空值表示无可见应用")] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     *,
@@ -468,17 +475,10 @@ async def list_daily_cache_usage(
     历史数据读日汇总表，近两天实时聚合日志表。
     日期范围闭区间（YYYY-MM-DD），未传参数时默认查询最近7天。
     """
-    if ownerapp_ids is not None:
-        normalized_ownerapp_ids = [
-            value for value in
-            (_normalize_optional_str(item) for item in ownerapp_ids)
-            if value
-        ]
-        if not normalized_ownerapp_ids:
-            # 显式传入空集合表示无可见应用，直接返回空趋势
-            return DailyCacheUsageResponse(items=[])
-    else:
-        normalized_ownerapp_ids = None
+    normalized_ownerapp_ids = _normalize_ownerapp_ids(ownerapp_ids)
+    if ownerapp_ids is not None and not normalized_ownerapp_ids:
+        # 显式传入空集合表示无可见应用，直接返回空趋势
+        return DailyCacheUsageResponse(items=[])
 
     if _normalize_optional_str(start_date) is None and _normalize_optional_str(end_date) is None:
         range_end = _today_start()

@@ -387,7 +387,7 @@ function renderTrend(items) {
   $('trendSummary').innerHTML = [
     { name: '调用次数', num: fmt(sum.calls) },
     { name: '总token数(M)', num: fmtM(sum.total) },
-    { name: '缓存命中率', num: (overall * 100).toFixed(0) + '%', green: true, sub: `缓存/总输入token(M)：${fmtM(sum.hit)} / ${fmtM(sum.req)}` },
+    { name: '缓存命中率', num: pct(overall), green: true, sub: `缓存/总输入token(M)：${fmtM(sum.hit)} / ${fmtM(sum.req)}` },
   ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div>${m.sub ? `<div class="sub">${m.sub}</div>` : ''}</div>`).join('');
   setTrendStatus($('trendStart').value + ' ~ ' + $('trendEnd').value + '，共 ' + items.length + ' 天有数据');
 
