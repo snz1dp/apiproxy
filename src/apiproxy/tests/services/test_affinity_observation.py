@@ -1,7 +1,7 @@
 """批次2：缓存命中观测与统计的单元测试与集成测试。"""
 
 import threading
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,13 +9,20 @@ import pytest
 from sqlmodel import delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from openaiproxy.api.model_request_logs import _aggregate_daily_cache_usage
 from openaiproxy.api.v1.completions import (
     _apply_affinity_to_context,
     _apply_payload_token_counts,
     _apply_usage_to_context,
     extract_cached_tokens,
 )
+from openaiproxy.services.database.models.node.crud import (
+    MonthlyUsageTotalAggregate,
+    select_app_daily_model_usage_totals_by_range,
+    select_realtime_model_usage_totals_by_day,
+)
 from openaiproxy.services.database.models.node.model import (
+    AppDailyModelUsage,
     Node as OpenAINode,
     ProtocolType,
 )
@@ -31,13 +38,14 @@ from openaiproxy.services.database.models.proxy.model import (
     RequestAction,
 )
 from openaiproxy.services.nodeproxy.affinity import (
+    AffinityResult,
     affinity_key_hash,
     compute_prefix_fingerprint,
 )
 from openaiproxy.services.nodeproxy.constants import Strategy
 from openaiproxy.services.nodeproxy.schemas import Status
 from openaiproxy.services.nodeproxy.service import NodeProxyService
-from openaiproxy.utils.timezone import current_time_in_timezone
+from openaiproxy.utils.timezone import current_time_in_timezone, current_timezone
 
 
 def _ctx():
@@ -55,6 +63,14 @@ def _ctx():
 # ---------------------------------------------------------------------------
 # 多格式缓存命中量解析
 # ---------------------------------------------------------------------------
+
+def test_affinity_result_labels():
+    """每个路由结果取值都有中文名称，空值和未知取值返回 None。"""
+    assert AffinityResult.label_of('enabled') == '命中亲和节点'
+    assert all(member.label for member in AffinityResult)
+    assert AffinityResult.label_of('unknown_value') is None
+    assert AffinityResult.label_of(None) is None
+
 
 def test_llama_cpp_timings_cache_n_first():
     payload = {
@@ -446,6 +462,105 @@ async def test_cache_hit_stats_excludes_unreported(session: AsyncSession):
         assert item['request_tokens'] == 200
         assert item['cached_tokens'] == 50
         assert item['hit_rate'] == pytest.approx(0.25)
+        assert item['unreported_count'] == 1
+    finally:
+        await _cleanup_log_env(session, node, proxy)
+
+
+@pytest.mark.asyncio
+async def test_cache_hit_stats_group_by_affinity_result(session: AsyncSession):
+    node, proxy, status = await _make_log_env(session)
+    app_id = f'app-stats-{uuid4().hex[:8]}'
+    now = current_time_in_timezone()
+    try:
+        for affinity_result, cached in (
+            ('enabled', 80),
+            ('queue_fallback', None),
+            ('queue_fallback', 20),
+            (None, 0),
+        ):
+            session.add(ProxyNodeStatusLog(
+                node_id=node.id,
+                proxy_id=proxy.id,
+                status_id=status.id,
+                ownerapp_id=app_id,
+                action=RequestAction.completions,
+                model_name='demo-model',
+                start_at=now - timedelta(minutes=5),
+                end_at=now,
+                request_tokens=100,
+                response_tokens=10,
+                total_tokens=110,
+                cached_tokens=cached,
+                affinity_result=affinity_result,
+            ))
+        await session.commit()
+
+        stats = await select_cache_hit_stats(
+            session=session, group_by='affinity_result', ownerapp_ids=[app_id])
+        by_result = {item['group_key']: item for item in stats}
+        assert set(by_result) == {'enabled', 'queue_fallback', None}
+        assert by_result['enabled']['request_count'] == 1
+        assert by_result['enabled']['hit_rate'] == pytest.approx(0.8)
+        assert by_result['enabled']['unreported_count'] == 0
+        # 未上报请求的输入词元不计入命中率分母，只计入未上报请求数
+        assert by_result['queue_fallback']['request_count'] == 1
+        assert by_result['queue_fallback']['request_tokens'] == 100
+        assert by_result['queue_fallback']['hit_rate'] == pytest.approx(0.2)
+        assert by_result['queue_fallback']['unreported_count'] == 1
+        assert by_result[None]['request_count'] == 1
+        assert by_result[None]['hit_rate'] == 0.0
+    finally:
+        await _cleanup_log_env(session, node, proxy)
+
+
+@pytest.mark.asyncio
+async def test_cache_hit_stats_counts_unreported_only_group(session: AsyncSession):
+    node, proxy, status = await _make_log_env(session)
+    app_id = f'app-stats-{uuid4().hex[:8]}'
+    now = current_time_in_timezone()
+    try:
+        session.add(ProxyNodeStatusLog(
+            node_id=node.id,
+            proxy_id=proxy.id,
+            status_id=status.id,
+            ownerapp_id=app_id,
+            action=RequestAction.embeddings,
+            model_name='embed-model',
+            start_at=now - timedelta(minutes=5),
+            end_at=now,
+            request_tokens=300,
+            response_tokens=0,
+            total_tokens=300,
+            cached_tokens=None,
+        ))
+        # 失败请求与成功请求同样参与统计
+        for cached in (None, 60):
+            session.add(ProxyNodeStatusLog(
+                node_id=node.id,
+                proxy_id=proxy.id,
+                status_id=status.id,
+                ownerapp_id=app_id,
+                action=RequestAction.completions,
+                model_name='demo-model',
+                start_at=now - timedelta(minutes=5),
+                end_at=now,
+                request_tokens=100,
+                response_tokens=0,
+                total_tokens=100,
+                cached_tokens=cached,
+                error=True,
+            ))
+        await session.commit()
+
+        stats = await select_cache_hit_stats(
+            session=session, group_by='app', ownerapp_ids=[app_id])
+        assert len(stats) == 1
+        assert stats[0]['request_count'] == 1
+        assert stats[0]['request_tokens'] == 100
+        assert stats[0]['cached_tokens'] == 60
+        assert stats[0]['hit_rate'] == pytest.approx(0.6)
+        assert stats[0]['unreported_count'] == 2
     finally:
         await _cleanup_log_env(session, node, proxy)
 
@@ -581,3 +696,113 @@ async def test_log_crud_cached_tokens_none_and_zero(session: AsyncSession):
         await session.commit()
     finally:
         await _cleanup_log_env(session, node, proxy)
+
+
+# ---------------------------------------------------------------------------
+# 每日缓存趋势（历史读日汇总表 + 当天查日志表）
+# ---------------------------------------------------------------------------
+
+def _day_start(offset: int = 0) -> datetime:
+    now = current_time_in_timezone()
+    return now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=offset)
+
+
+@pytest.mark.asyncio
+async def test_daily_cache_usage_totals_filter_by_apps(session: AsyncSession):
+    node, proxy, status = await _make_log_env(session)
+    app_a = f'app-trend-a-{uuid4().hex[:8]}'
+    app_b = f'app-trend-b-{uuid4().hex[:8]}'
+    now = current_time_in_timezone()
+    try:
+        for app_id, day_offset, request_tokens, cached_tokens in (
+            (app_a, -3, 1000, 600),
+            (app_b, -3, 1000, 900),
+            (app_a, -2, 500, 250),
+        ):
+            session.add(AppDailyModelUsage(
+                ownerapp_id=app_id,
+                model_name='demo-model',
+                day_start=_day_start(day_offset),
+                call_count=1,
+                request_tokens=request_tokens,
+                total_tokens=request_tokens,
+                cached_tokens=cached_tokens,
+            ))
+        session.add(ProxyNodeStatusLog(
+            node_id=node.id,
+            proxy_id=proxy.id,
+            status_id=status.id,
+            ownerapp_id=app_a,
+            action=RequestAction.completions,
+            model_name='demo-model',
+            start_at=now,
+            end_at=now,
+            request_tokens=100,
+            response_tokens=10,
+            total_tokens=110,
+            cached_tokens=50,
+        ))
+        await session.commit()
+
+        history_rows = await select_app_daily_model_usage_totals_by_range(
+            session=session, day_start=_day_start(-3), day_end=_day_start(0),
+            ownerapp_ids=[app_a])
+        assert {row.ownerapp_id for row in history_rows} == {app_a}
+        assert sum(row.request_tokens for row in history_rows) == 1500
+        assert sum(row.cached_tokens for row in history_rows) == 850
+        assert len(history_rows) == 2
+
+        realtime_rows = await select_realtime_model_usage_totals_by_day(
+            session=session, day_start=_day_start(0), day_end=_day_start(1),
+            ownerapp_ids=[app_a, app_b])
+        assert [(row.ownerapp_id, row.request_tokens, row.cached_tokens)
+                for row in realtime_rows] == [(app_a, 100, 50)]
+
+        # 空集合表示无可见应用，不返回任何记录
+        assert await select_app_daily_model_usage_totals_by_range(
+            session=session, day_start=_day_start(-3), day_end=_day_start(0),
+            ownerapp_ids=[]) == []
+        assert await select_realtime_model_usage_totals_by_day(
+            session=session, day_start=_day_start(0), day_end=_day_start(1),
+            ownerapp_ids=[]) == []
+    finally:
+        await session.exec(
+            delete(AppDailyModelUsage).where(AppDailyModelUsage.ownerapp_id.in_([app_a, app_b])))
+        await _cleanup_log_env(session, node, proxy)
+
+
+def test_aggregate_daily_cache_usage_merges_history_and_realtime():
+    def row(app_id, period, request_tokens, cached_tokens, response_tokens=0):
+        return MonthlyUsageTotalAggregate(
+            ownerapp_id=app_id,
+            month_start=period,
+            call_count=1,
+            request_tokens=request_tokens,
+            response_tokens=response_tokens,
+            total_tokens=request_tokens + response_tokens,
+            cached_tokens=cached_tokens,
+        )
+
+    history = [
+        row('a', datetime(2026, 12, 9, tzinfo=current_timezone()), 1000, 800, 100),
+        row('b', datetime(2026, 12, 9, tzinfo=current_timezone()), 1000, 0),
+        row('c', datetime(2026, 12, 7, tzinfo=current_timezone()), 50, 80),
+    ]
+    realtime = [row('a', date(2026, 12, 10), 100, 20, 10)]
+
+    items = _aggregate_daily_cache_usage(history, realtime)
+
+    assert [item['date'] for item in items] == ['2026-12-07', '2026-12-09', '2026-12-10']
+    assert items[1] == {
+        'date': '2026-12-09',
+        'call_count': 2,
+        'request_tokens': 2000,
+        'cached_tokens': 800,
+        'uncached_tokens': 1200,
+        'response_tokens': 100,
+        'total_tokens': 2100,
+        'hit_rate': 0.4,
+    }
+    # 命中量超过输入量时，未缓存输入不出现负数
+    assert items[0]['uncached_tokens'] == 0
+    assert items[2]['hit_rate'] == pytest.approx(0.2)

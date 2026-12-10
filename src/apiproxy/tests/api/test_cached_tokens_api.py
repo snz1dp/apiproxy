@@ -149,6 +149,31 @@ async def test_request_log_response_includes_cached_tokens(api_client):
     assert log_data["total_tokens"] == 150
 
 
+@pytest.mark.asyncio
+async def test_cache_hit_stats_affinity_result_includes_label(api_client):
+    """验证按路由结果聚合时返回中文名称。"""
+    client, clean_session = api_client
+    sample = await _seed_log_with_cached_tokens(clean_session)
+    log = await clean_session.get(ProxyNodeStatusLog, sample["finished_log_id"])
+    log.affinity_result = "enabled"
+    await clean_session.commit()
+
+    resp = await client.get(
+        "/request-logs/cache-hit-stats",
+        params={
+            "group_by": "affinity_result",
+            "start_date": "2000-01-01",
+            "end_date": "2099-12-31",
+        },
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert items[0]["group_key"] == "enabled"
+    assert items[0]["group_label"] == "命中亲和节点"
+    assert items[0]["request_count"] == 1
+    assert items[0]["unreported_count"] == 0
+
+
 # ── 日度用量 API（实时聚合） ──────────────────────────────────
 
 

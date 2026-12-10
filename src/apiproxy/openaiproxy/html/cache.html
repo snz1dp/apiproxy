@@ -24,14 +24,20 @@
   .tabs button { background: #eef2f7; color: #4a5a6a; border-radius: 4px; }
   .tabs button.active { background: #4a90d9; color: #fff; }
   .summary { display: flex; gap: 24px; flex-wrap: wrap; }
+  .summary-bar { display: flex; align-items: center; gap: 16px; }
+  .summary-bar .summary { flex: 1; }
+  button.plain { background: #eef2f7; color: #4a5a6a; }
+  button.plain:hover { background: #e2e8f1; }
   .metric .num { font-size: 22px; font-weight: 600; }
   .metric .name { color: #7f8c9b; font-size: 12px; margin-top: 2px; }
   .metric .num.green { color: #2aa876; }
+  .metric .sub { color: #98a5b3; font-size: 12px; margin-top: 2px; }
   .charts { display: flex; gap: 12px; flex-wrap: wrap; }
   .chart-box { background: #fff; border: 1px solid #e4e9f0; border-radius: 8px; padding: 10px; }
   #mainChart { width: 100%; height: 420px; }
   #pieChart { width: 320px; height: 300px; }
   .chart-title { font-size: 13px; font-weight: 600; margin: 2px 0 6px 4px; color: #4a5a6a; }
+  .chart-hint { color: #98a5b3; font-size: 12px; margin: -4px 0 6px 4px; }
   .flex-grow { flex: 1; min-width: 480px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { padding: 6px 10px; text-align: right; border-bottom: 1px solid #eef2f7; white-space: nowrap; }
@@ -43,13 +49,22 @@
   .rate-fill { height: 100%; border-radius: 4px; }
   #status { margin-left: 8px; color: #7f8c9b; }
   #status.error { color: #d9534f; }
+  #trendStatus { margin-left: 8px; color: #7f8c9b; }
+  #trendStatus.error { color: #d9534f; }
+  #trendApps { width: 240px; }
+  .field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .table-wrap { max-height: 320px; overflow: auto; }
   .hint { color: #98a5b3; font-size: 12px; margin-left: auto; }
+  .modal { display: none; position: fixed; inset: 0; z-index: 100; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, .45); }
+  .modal.show { display: flex; }
+  .modal-box { display: flex; flex-direction: column; width: min(760px, 100%); max-height: 80vh; padding: 14px 16px; background: #fff; border-radius: 8px; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 13px; font-weight: 600; color: #4a5a6a; }
+  .modal-box .table-wrap { max-height: calc(80vh - 70px); }
 </style>
 </head>
 <body>
 <h1>缓存命中观测</h1>
-<div class="subtitle">口径：仅统计后端上报了缓存命中量的请求（含上报 0），命中率 = Σcached_tokens / Σrequest_tokens，日期为闭区间。</div>
+<div class="subtitle">口径：命中率仅统计后端上报了缓存命中量的请求（含上报 0），命中率 = Σcached_tokens / Σrequest_tokens；缓存上报率 = 已上报请求数 / 业务请求数（不含健康探测，含失败请求）；日期为闭区间。</div>
 
 <div class="panel">
   <div class="row">
@@ -65,6 +80,7 @@
       <button data-dim="app" class="active">按应用</button>
       <button data-dim="node">按节点</button>
       <button data-dim="affinity_key">按亲和键</button>
+      <button data-dim="affinity_result">按路由结果</button>
     </div>
     <label>应用ID</label><input type="text" id="fApp" style="width:140px">
     <label>模型名</label><input type="text" id="fModel" style="width:140px">
@@ -75,11 +91,15 @@
   </div>
 </div>
 
-<div class="panel summary" id="summary"></div>
+<div class="panel summary-bar">
+  <div class="summary" id="summary"></div>
+  <button id="detailBtn" class="plain">明细</button>
+</div>
 
 <div class="charts">
   <div class="chart-box flex-grow">
     <div class="chart-title" id="mainTitle">各组命中率</div>
+    <div class="chart-hint" id="mainHint"></div>
     <div id="mainChart"></div>
   </div>
   <div class="chart-box">
@@ -88,13 +108,33 @@
   </div>
 </div>
 
-<div class="panel" style="margin-top:12px">
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>分组</th><th>请求数</th><th>输入词元</th><th>命中词元</th><th>命中率</th></tr></thead>
-      <tbody id="tbody"></tbody>
-    </table>
+<div class="modal" id="detailModal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span id="detailTitle">明细</span>
+      <button id="detailClose" class="plain">关闭</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>分组</th><th>请求数</th><th>输入词元</th><th>命中词元</th><th>命中率</th><th>缓存上报率</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
   </div>
+</div>
+
+<div class="panel" style="margin-top:12px">
+  <div class="row">
+    <span class="chart-title" style="margin:0">每日缓存趋势</span>
+    <span class="field"><label>开始</label><input type="date" id="trendStart"></span>
+    <span class="field"><label>结束</label><input type="date" id="trendEnd"></span>
+    <span class="field"><label>应用ID列表</label><input type="text" id="trendApps" placeholder="多个用逗号分隔，留空=全部"></span>
+    <button id="trendBtn">查询</button>
+    <span id="trendStatus"></span>
+  </div>
+  <div class="chart-hint" style="margin:4px 0 0 4px">口径与用量报表一致：输入词元包含未上报缓存命中量的请求（含失败请求），命中率 = Σcached_tokens / Σrequest_tokens，因此低于上方仅统计已上报请求的命中率。</div>
+  <div class="summary" id="trendSummary" style="margin-top:12px"></div>
+  <div id="trendChart" style="width:100%;height:360px"></div>
 </div>
 
 <script>
@@ -106,7 +146,14 @@ $('baseUrl').value = localStorage.getItem('cacheObs.baseUrl') || '';
 $('apiKey').value = sessionStorage.getItem('cacheObs.apiKey') || '';
 
 let dim = 'app';
-const dimNames = { app: '应用', node: '节点', affinity_key: '亲和键' };
+const dimNames = { app: '应用', node: '节点', affinity_key: '亲和键', affinity_result: '路由结果' };
+const affinityResultColors = {
+  enabled: '#2aa876',
+  queue_fallback: '#e8a33d',
+  disabled: '#98a5b3',
+  no_affinity_key: '#c3a6ec',
+  no_candidate: '#d9534f',
+};
 const mainChart = echarts.init($('mainChart'));
 const pieChart = echarts.init($('pieChart'));
 window.addEventListener('resize', () => { mainChart.resize(); pieChart.resize(); });
@@ -158,8 +205,18 @@ function setStatus(text, isError) {
 
 const fmt = n => n.toLocaleString('zh-CN');
 const pct = r => (r * 100).toFixed(2) + '%';
-const keyOf = it => it.group_key === null ? '(空)' : it.group_key;
+const keyOf = it => {
+  if (it.group_key === null) return '(空)';
+  if (dim === 'affinity_result') return it.group_label || it.group_key;
+  if (dim === 'node' && it.node_name) return it.node_name;
+  return it.group_key;
+};
 const rateOf = it => it.request_tokens > 0 ? it.cached_tokens / it.request_tokens : 0;
+const rateText = it => it.request_count > 0 ? pct(it.hit_rate) : '—';
+const coverageOf = it => {
+  const total = it.request_count + it.unreported_count;
+  return total > 0 ? it.request_count / total : null;
+};
 const colorOf = r => r >= 0.6 ? '#2aa876' : r >= 0.3 ? '#4a90d9' : r >= 0.1 ? '#e8a33d' : '#d9534f';
 
 function render(items, subtitle) {
@@ -173,24 +230,52 @@ function render(items, subtitle) {
     hit: a.hit + it.cached_tokens,
   }), { count: 0, req: 0, hit: 0 });
   const overall = sum.req > 0 ? sum.hit / sum.req : 0;
+  const reportedCount = rows.reduce((a, it) => a + it.request_count, 0);
+  const businessCount = rows.reduce((a, it) => a + it.request_count + it.unreported_count, 0);
+  const coverage = businessCount > 0 ? reportedCount / businessCount : null;
   $('summary').innerHTML = [
     { name: '总请求数', num: fmt(sum.count) },
     { name: '总输入词元', num: fmt(sum.req) },
     { name: '总命中词元', num: fmt(sum.hit) },
     { name: '整体命中率', num: pct(overall), green: true },
     { name: '未命中词元', num: fmt(sum.req - sum.hit) },
-  ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div></div>`).join('');
+    { name: '缓存上报率', num: coverage === null ? '—' : pct(coverage), sub: `已上报缓存/业务请求：${fmt(reportedCount)} / ${fmt(businessCount)}` },
+  ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div>${m.sub ? `<div class="sub">${m.sub}</div>` : ''}</div>`).join('');
 
-  // 主图：命中率横向条形，按命中率升序渲染使最高者在顶部
+  // 主图：路由结果维度看各结果请求占比，其余维度看命中率横向条形（按命中率升序渲染使最高者在顶部）
   const sorted = [...rows].sort((a, b) => a.hit_rate - b.hit_rate);
-  $('mainTitle').textContent = '各' + dimNames[dim] + '命中率（按命中率排序）';
+  $('mainTitle').textContent = dim === 'affinity_result' ? '各路由结果缓存命中词元占比' : '各' + dimNames[dim] + '命中率（按命中率排序）';
+  $('mainHint').textContent = dim === 'affinity_result'
+    ? '路由结果是每个请求的选节点方式：按会话亲和键路由到固定节点，或因亲和路由关闭、亲和节点过载、没有亲和键等原因走普通选点。图中为各结果的缓存命中词元占比，鼠标悬停可查看该结果的缓存命中率等明细，没有命中词元的结果不会出现。'
+    : '';
+  if (dim === 'affinity_result') {
+    mainChart.setOption({
+      tooltip: {
+        trigger: 'item',
+        formatter: p => {
+          const it = p.data.item;
+          return `<b>${p.name}</b><br>命中词元占比：${pct(p.percent / 100)}<br>命中词元：${fmt(it.cached_tokens)}<br>请求数：${fmt(it.request_count)}` +
+            `<br>未上报请求数：${fmt(it.unreported_count)}<br>命中率：${rateText(it)}<br>输入词元：${fmt(it.request_tokens)}`;
+        },
+      },
+      legend: { bottom: 0 },
+      series: [{
+        type: 'pie', radius: ['48%', '72%'], center: ['50%', '44%'],
+        label: { formatter: '{b}\n{d}%' },
+        data: rows.filter(it => it.cached_tokens > 0).sort((a, b) => b.cached_tokens - a.cached_tokens)
+          .map(it => ({ name: keyOf(it), value: it.cached_tokens, itemStyle: { color: affinityResultColors[it.group_key] || '#dbe3ec' }, item: it })),
+      }],
+    }, true);
+  } else {
   mainChart.setOption({
     grid: { left: 10, right: 60, top: 10, bottom: 10, containLabel: true },
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'shadow' },
       formatter: ps => {
         const it = sorted[ps[0].dataIndex];
-        return `<b>${keyOf(it)}</b><br>命中率：${pct(it.hit_rate)}<br>请求数：${fmt(it.request_count)}` +
+        const name = keyOf(it);
+        const title = dim === 'node' && it.node_name ? `${name}<br>${it.group_key}` : name;
+        return `<b>${title}</b><br>命中率：${rateText(it)}<br>请求数：${fmt(it.request_count)}<br>未上报请求数：${fmt(it.unreported_count)}` +
           `<br>输入词元：${fmt(it.request_tokens)}<br>命中词元：${fmt(it.cached_tokens)}`;
       },
     },
@@ -203,11 +288,12 @@ function render(items, subtitle) {
       },
     },
     series: [{
-      type: 'bar', data: sorted.map(it => ({ value: it.hit_rate, itemStyle: { color: colorOf(it.hit_rate), borderRadius: [0, 4, 4, 0] } })),
+      type: 'bar', data: sorted.map(it => ({ value: it.hit_rate, itemStyle: { color: it.request_count > 0 ? colorOf(it.hit_rate) : '#c8d2de', borderRadius: [0, 4, 4, 0] } })),
       barMaxWidth: 26,
-      label: { show: true, position: 'right', formatter: p => pct(sorted[p.dataIndex].hit_rate), color: '#4a5a6a' },
+      label: { show: true, position: 'right', formatter: p => rateText(sorted[p.dataIndex]), color: '#4a5a6a' },
     }],
   }, true);
+  }
   mainChart.resize();
 
   // 环形图：整体 token 构成
@@ -226,14 +312,113 @@ function render(items, subtitle) {
 
   // 明细表
   const tableRows = [...rows].sort((a, b) => b.hit_rate - a.hit_rate);
-  $('tbody').innerHTML = tableRows.map(it => `
+  $('tbody').innerHTML = tableRows.map(it => {
+    const coverage = coverageOf(it);
+    return `
     <tr>
-      <td class="key" title="${keyOf(it)}">${keyOf(it)}</td>
+      <td class="key" title="${keyOf(it)}${dim === 'node' && it.node_name ? '\n' + it.group_key : ''}">${keyOf(it)}</td>
       <td>${fmt(it.request_count)}</td>
       <td>${fmt(it.request_tokens)}</td>
       <td>${fmt(it.cached_tokens)}</td>
-      <td><div class="rate-cell"><div class="rate-bar"><div class="rate-fill" style="width:${(it.hit_rate * 100).toFixed(1)}%;background:${colorOf(it.hit_rate)}"></div></div>${pct(it.hit_rate)}</div></td>
-    </tr>`).join('');
+      <td><div class="rate-cell"><div class="rate-bar"><div class="rate-fill" style="width:${(it.hit_rate * 100).toFixed(1)}%;background:${it.request_count > 0 ? colorOf(it.hit_rate) : '#c8d2de'}"></div></div>${rateText(it)}</div></td>
+      <td>${coverage === null ? '—' : pct(coverage)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function showDetail(show) {
+  if (show) $('detailTitle').textContent = dimNames[dim] + '明细（按命中率排序）';
+  $('detailModal').classList.toggle('show', show);
+}
+$('detailBtn').addEventListener('click', () => showDetail(true));
+$('detailClose').addEventListener('click', () => showDetail(false));
+$('detailModal').addEventListener('click', e => { if (e.target === $('detailModal')) showDetail(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') showDetail(false); });
+
+// ---------- 每日缓存趋势 ----------
+// 口径：与用量报表一致，输入 tokens 包含未上报缓存命中量的请求
+const trendChart = echarts.init($('trendChart'));
+const dayAgo = n => new Date(Date.now() - n * 864e5).toLocaleDateString('sv-SE');
+$('trendStart').value = dayAgo(6);
+$('trendEnd').value = dayAgo(0);
+window.addEventListener('resize', () => { trendChart.resize(); });
+
+const fmtT = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(2) + 'K' : String(n);
+
+function setTrendStatus(text, isError) {
+  $('trendStatus').textContent = text;
+  $('trendStatus').classList.toggle('error', !!isError);
+}
+
+async function queryTrend() {
+  const base = $('baseUrl').value.trim().replace(/\/+$/, '');
+  const params = new URLSearchParams();
+  if ($('trendStart').value) params.set('start_date', $('trendStart').value);
+  if ($('trendEnd').value) params.set('end_date', $('trendEnd').value);
+  $('trendApps').value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean).forEach(id => params.append('ownerapp_ids', id));
+  setTrendStatus('查询中…');
+  try {
+    const resp = await fetch(base + '/request-logs/daily-cache-usage?' + params, {
+      headers: { 'Authorization': 'Bearer ' + $('apiKey').value.trim() },
+    });
+    if (!resp.ok) {
+      let detail = resp.status;
+      try { detail += ' ' + JSON.stringify(await resp.json()); } catch (e) {}
+      throw new Error(detail);
+    }
+    const data = await resp.json();
+    renderTrend(data.items);
+  } catch (err) {
+    setTrendStatus('查询失败：' + err.message, true);
+  }
+}
+$('trendBtn').addEventListener('click', queryTrend);
+
+function renderTrend(items) {
+  const sum = items.reduce((a, it) => ({
+    calls: a.calls + it.call_count,
+    req: a.req + it.request_tokens,
+    hit: a.hit + it.cached_tokens,
+    resp: a.resp + it.response_tokens,
+    total: a.total + it.total_tokens,
+  }), { calls: 0, req: 0, hit: 0, resp: 0, total: 0 });
+  const overall = sum.req > 0 ? sum.hit / sum.req : 0;
+  $('trendSummary').innerHTML = [
+    { name: '调用次数', num: fmt(sum.calls) },
+    { name: '总token数', num: fmtT(sum.total) },
+    { name: '缓存命中率', num: (overall * 100).toFixed(0) + '%', green: true, sub: `缓存/总输入token：${fmtT(sum.hit)} / ${fmtT(sum.req)}` },
+  ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div>${m.sub ? `<div class="sub">${m.sub}</div>` : ''}</div>`).join('');
+  setTrendStatus($('trendStart').value + ' ~ ' + $('trendEnd').value + '，共 ' + items.length + ' 天有数据');
+
+  trendChart.setOption({
+    tooltip: {
+      trigger: 'axis', axisPointer: { type: 'shadow' },
+      formatter: ps => {
+        const it = items[ps[0].dataIndex];
+        return `<b>${it.date}</b><br>调用次数：${fmt(it.call_count)}<br>缓存输入：${fmtT(it.cached_tokens)}<br>未缓存输入：${fmtT(it.uncached_tokens)}` +
+          `<br>输出：${fmtT(it.response_tokens)}<br>命中率：${pct(it.hit_rate)}`;
+      },
+    },
+    legend: { bottom: 0 },
+    grid: { left: 10, right: 20, top: 30, bottom: 40, containLabel: true },
+    xAxis: { type: 'category', data: items.map(it => it.date.slice(5).replace('-', '/')) },
+    yAxis: [
+      { type: 'value', axisLabel: { formatter: fmtT }, splitLine: { lineStyle: { color: '#eef2f7' } } },
+      { type: 'value', axisLabel: { formatter: fmtT }, splitLine: { show: false } },
+    ],
+    series: [
+      { name: '缓存输入', type: 'bar', stack: 'token', barMaxWidth: 48, itemStyle: { color: '#9ec5fe' }, data: items.map(it => it.cached_tokens) },
+      { name: '未缓存输入', type: 'bar', stack: 'token', itemStyle: { color: '#c3a6ec' }, data: items.map(it => it.uncached_tokens) },
+      {
+        name: '输出', type: 'bar', stack: 'token', itemStyle: { color: '#5fd0a5' }, data: items.map(it => it.response_tokens),
+        label: { show: true, position: 'top', color: '#4a5a6a', formatter: p => fmtT(items[p.dataIndex].request_tokens + items[p.dataIndex].response_tokens) },
+      },
+      {
+        name: '调用次数', type: 'line', yAxisIndex: 1, symbolSize: 6, itemStyle: { color: '#f28e2b' },
+        data: items.map(it => it.call_count),
+      },
+    ],
+  }, true);
 }
 
 render([], '尚未查询');
