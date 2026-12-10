@@ -116,7 +116,7 @@
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>分组</th><th>请求数</th><th>输入词元</th><th>命中词元</th><th>命中率</th><th>缓存上报率</th></tr></thead>
+        <thead><tr><th>分组</th><th>请求数</th><th>输入词元(M)</th><th>命中词元(M)</th><th>命中率</th><th>缓存上报率</th></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
     </div>
@@ -204,6 +204,7 @@ function setStatus(text, isError) {
 }
 
 const fmt = n => n.toLocaleString('zh-CN');
+const fmtM = n => (n / 1e6).toFixed(2) + 'M';
 const pct = r => (r * 100).toFixed(2) + '%';
 const keyOf = it => {
   if (it.group_key === null) return '(空)';
@@ -235,10 +236,10 @@ function render(items, subtitle) {
   const coverage = businessCount > 0 ? reportedCount / businessCount : null;
   $('summary').innerHTML = [
     { name: '总请求数', num: fmt(sum.count) },
-    { name: '总输入词元', num: fmt(sum.req) },
-    { name: '总命中词元', num: fmt(sum.hit) },
+    { name: '总输入词元(M)', num: fmtM(sum.req) },
+    { name: '总命中词元(M)', num: fmtM(sum.hit) },
     { name: '整体命中率', num: pct(overall), green: true },
-    { name: '未命中词元', num: fmt(sum.req - sum.hit) },
+    { name: '未命中词元(M)', num: fmtM(sum.req - sum.hit) },
     { name: '缓存上报率', num: coverage === null ? '—' : pct(coverage), sub: `已上报缓存/业务请求：${fmt(reportedCount)} / ${fmt(businessCount)}` },
   ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div>${m.sub ? `<div class="sub">${m.sub}</div>` : ''}</div>`).join('');
 
@@ -254,8 +255,8 @@ function render(items, subtitle) {
         trigger: 'item',
         formatter: p => {
           const it = p.data.item;
-          return `<b>${p.name}</b><br>命中词元占比：${pct(p.percent / 100)}<br>命中词元：${fmt(it.cached_tokens)}<br>请求数：${fmt(it.request_count)}` +
-            `<br>未上报请求数：${fmt(it.unreported_count)}<br>命中率：${rateText(it)}<br>输入词元：${fmt(it.request_tokens)}`;
+          return `<b>${p.name}</b><br>命中词元占比：${pct(p.percent / 100)}<br>命中词元：${fmtM(it.cached_tokens)}<br>请求数：${fmt(it.request_count)}` +
+            `<br>未上报请求数：${fmt(it.unreported_count)}<br>命中率：${rateText(it)}<br>输入词元：${fmtM(it.request_tokens)}`;
         },
       },
       legend: { bottom: 0 },
@@ -276,7 +277,7 @@ function render(items, subtitle) {
         const name = keyOf(it);
         const title = dim === 'node' && it.node_name ? `${name}<br>${it.group_key}` : name;
         return `<b>${title}</b><br>命中率：${rateText(it)}<br>请求数：${fmt(it.request_count)}<br>未上报请求数：${fmt(it.unreported_count)}` +
-          `<br>输入词元：${fmt(it.request_tokens)}<br>命中词元：${fmt(it.cached_tokens)}`;
+          `<br>输入词元：${fmtM(it.request_tokens)}<br>命中词元：${fmtM(it.cached_tokens)}`;
       },
     },
     xAxis: { type: 'value', max: 1, axisLabel: { formatter: v => (v * 100) + '%' }, splitLine: { lineStyle: { color: '#eef2f7' } } },
@@ -298,7 +299,7 @@ function render(items, subtitle) {
 
   // 环形图：整体 token 构成
   pieChart.setOption({
-    tooltip: { trigger: 'item', formatter: p => `${p.name}<br>${fmt(p.value)}（${p.percent}%）` },
+    tooltip: { trigger: 'item', formatter: p => `${p.name}<br>${fmtM(p.value)}（${p.percent}%）` },
     legend: { bottom: 0 },
     series: [{
       type: 'pie', radius: ['48%', '72%'], center: ['50%', '44%'],
@@ -318,8 +319,8 @@ function render(items, subtitle) {
     <tr>
       <td class="key" title="${keyOf(it)}${dim === 'node' && it.node_name ? '\n' + it.group_key : ''}">${keyOf(it)}</td>
       <td>${fmt(it.request_count)}</td>
-      <td>${fmt(it.request_tokens)}</td>
-      <td>${fmt(it.cached_tokens)}</td>
+      <td>${fmtM(it.request_tokens)}</td>
+      <td>${fmtM(it.cached_tokens)}</td>
       <td><div class="rate-cell"><div class="rate-bar"><div class="rate-fill" style="width:${(it.hit_rate * 100).toFixed(1)}%;background:${it.request_count > 0 ? colorOf(it.hit_rate) : '#c8d2de'}"></div></div>${rateText(it)}</div></td>
       <td>${coverage === null ? '—' : pct(coverage)}</td>
     </tr>`;
@@ -385,8 +386,8 @@ function renderTrend(items) {
   const overall = sum.req > 0 ? sum.hit / sum.req : 0;
   $('trendSummary').innerHTML = [
     { name: '调用次数', num: fmt(sum.calls) },
-    { name: '总token数', num: fmtT(sum.total) },
-    { name: '缓存命中率', num: (overall * 100).toFixed(0) + '%', green: true, sub: `缓存/总输入token：${fmtT(sum.hit)} / ${fmtT(sum.req)}` },
+    { name: '总token数(M)', num: fmtM(sum.total) },
+    { name: '缓存命中率', num: (overall * 100).toFixed(0) + '%', green: true, sub: `缓存/总输入token(M)：${fmtM(sum.hit)} / ${fmtM(sum.req)}` },
   ].map(m => `<div class="metric"><div class="num${m.green ? ' green' : ''}">${m.num}</div><div class="name">${m.name}</div>${m.sub ? `<div class="sub">${m.sub}</div>` : ''}</div>`).join('');
   setTrendStatus($('trendStart').value + ' ~ ' + $('trendEnd').value + '，共 ' + items.length + ' 天有数据');
 
@@ -395,15 +396,15 @@ function renderTrend(items) {
       trigger: 'axis', axisPointer: { type: 'shadow' },
       formatter: ps => {
         const it = items[ps[0].dataIndex];
-        return `<b>${it.date}</b><br>调用次数：${fmt(it.call_count)}<br>缓存输入：${fmtT(it.cached_tokens)}<br>未缓存输入：${fmtT(it.uncached_tokens)}` +
-          `<br>输出：${fmtT(it.response_tokens)}<br>命中率：${pct(it.hit_rate)}`;
+        return `<b>${it.date}</b><br>调用次数：${fmt(it.call_count)}<br>缓存输入：${fmtM(it.cached_tokens)}<br>未缓存输入：${fmtM(it.uncached_tokens)}` +
+          `<br>输出：${fmtM(it.response_tokens)}<br>命中率：${pct(it.hit_rate)}`;
       },
     },
     legend: { bottom: 0 },
     grid: { left: 10, right: 20, top: 30, bottom: 40, containLabel: true },
     xAxis: { type: 'category', data: items.map(it => it.date.slice(5).replace('-', '/')) },
     yAxis: [
-      { type: 'value', axisLabel: { formatter: fmtT }, splitLine: { lineStyle: { color: '#eef2f7' } } },
+      { type: 'value', axisLabel: { formatter: fmtM }, splitLine: { lineStyle: { color: '#eef2f7' } } },
       { type: 'value', axisLabel: { formatter: fmtT }, splitLine: { show: false } },
     ],
     series: [
@@ -411,7 +412,7 @@ function renderTrend(items) {
       { name: '未缓存输入', type: 'bar', stack: 'token', itemStyle: { color: '#c3a6ec' }, data: items.map(it => it.uncached_tokens) },
       {
         name: '输出', type: 'bar', stack: 'token', itemStyle: { color: '#5fd0a5' }, data: items.map(it => it.response_tokens),
-        label: { show: true, position: 'top', color: '#4a5a6a', formatter: p => fmtT(items[p.dataIndex].request_tokens + items[p.dataIndex].response_tokens) },
+        label: { show: true, position: 'top', color: '#4a5a6a', formatter: p => fmtM(items[p.dataIndex].request_tokens + items[p.dataIndex].response_tokens) },
       },
       {
         name: '调用次数', type: 'line', yAxisIndex: 1, symbolSize: 6, itemStyle: { color: '#f28e2b' },
