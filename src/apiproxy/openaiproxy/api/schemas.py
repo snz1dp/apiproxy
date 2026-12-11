@@ -927,7 +927,7 @@ class CacheHitStatsItem(BaseModel):
 
     group_key: Optional[str]
     request_count: int
-    """上报了缓存命中数的请求数"""
+    """上报了缓存命中数的请求数，不包含未上报请求（见 unreported_count），业务请求数 = request_count + unreported_count"""
     cached_tokens: int
     request_tokens: int
     hit_rate: float

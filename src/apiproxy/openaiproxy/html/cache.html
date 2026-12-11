@@ -116,7 +116,7 @@
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>分组</th><th>请求数</th><th>输入词元(M)</th><th>命中词元(M)</th><th>命中率</th><th>缓存上报率</th></tr></thead>
+        <thead><tr><th>分组</th><th id="thCount">请求数</th><th>输入词元(M)</th><th>命中词元(M)</th><th>命中率</th><th>缓存上报率</th></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
     </div>
@@ -160,11 +160,24 @@ window.addEventListener('resize', () => { mainChart.resize(); pieChart.resize();
 
 let lastData = null;
 
+const AFFINITY_DIMS = ['affinity_key', 'affinity_result'];
+
+function selectDim(next) {
+  dim = next;
+  document.querySelectorAll('#dimTabs button').forEach(b => b.classList.toggle('active', b.dataset.dim === dim));
+}
+
+// 亲和路由未开启时不提供亲和键与路由结果维度
+function syncAffinityDims(enabled) {
+  document.querySelectorAll('#dimTabs button').forEach(b => {
+    if (AFFINITY_DIMS.includes(b.dataset.dim)) b.hidden = !enabled;
+  });
+}
+
 $('dimTabs').addEventListener('click', e => {
   const btn = e.target.closest('button[data-dim]');
   if (!btn) return;
-  dim = btn.dataset.dim;
-  document.querySelectorAll('#dimTabs button').forEach(b => b.classList.toggle('active', b === btn));
+  selectDim(btn.dataset.dim);
   if (lastData) query(); // 已加载过数据时切换维度自动重查
 });
 
@@ -191,6 +204,13 @@ async function query() {
     }
     const data = await resp.json();
     lastData = data;
+    const affinityEnabled = data.affinity_routing_enabled !== false;
+    syncAffinityDims(affinityEnabled);
+    if (!affinityEnabled && AFFINITY_DIMS.includes(dim)) {
+      selectDim('app');
+      await query();
+      return;
+    }
     render(data.items, $('startDate').value + ' ~ ' + $('endDate').value + '（维度：' + dimNames[dim] + '）');
   } catch (err) {
     setStatus('查询失败：' + err.message, true);
@@ -255,7 +275,7 @@ function render(items, subtitle) {
         trigger: 'item',
         formatter: p => {
           const it = p.data.item;
-          return `<b>${p.name}</b><br>命中词元占比：${pct(p.percent / 100)}<br>命中词元：${fmtM(it.cached_tokens)}<br>请求数：${fmt(it.request_count)}` +
+          return `<b>${p.name}</b><br>命中词元：${fmtM(it.cached_tokens)}<br>已上报请求数：${fmt(it.request_count)}` +
             `<br>未上报请求数：${fmt(it.unreported_count)}<br>命中率：${rateText(it)}<br>输入词元：${fmtM(it.request_tokens)}`;
         },
       },
@@ -329,6 +349,7 @@ function render(items, subtitle) {
 
 function showDetail(show) {
   if (show) $('detailTitle').textContent = dimNames[dim] + '明细（按命中率排序）';
+  $('thCount').textContent = dim === 'affinity_result' ? '已上报请求数' : '请求数';
   $('detailModal').classList.toggle('show', show);
 }
 $('detailBtn').addEventListener('click', () => showDetail(true));

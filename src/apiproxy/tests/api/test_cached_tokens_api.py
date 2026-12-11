@@ -83,6 +83,14 @@ async def api_client(clean_session):
         app.dependency_overrides.clear()
 
 
+def _set_affinity_routing_enabled(monkeypatch, enabled):
+    """设置亲和路由开关，仅影响当前测试。"""
+    from openaiproxy.services.deps import get_settings_service
+
+    settings = get_settings_service().settings
+    monkeypatch.setattr(settings, "affinity_routing_enabled", enabled)
+
+
 async def _seed_log_with_cached_tokens(clean_session):
     """写入带 cached_tokens 的请求日志。"""
     now = current_time_in_timezone()
@@ -150,9 +158,10 @@ async def test_request_log_response_includes_cached_tokens(api_client):
 
 
 @pytest.mark.asyncio
-async def test_cache_hit_stats_affinity_result_includes_label(api_client):
-    """验证按路由结果聚合时返回中文名称。"""
+async def test_cache_hit_stats_affinity_result_includes_label(api_client, monkeypatch):
+    """验证开启亲和路由时按路由结果聚合返回中文名称。"""
     client, clean_session = api_client
+    _set_affinity_routing_enabled(monkeypatch, True)
     sample = await _seed_log_with_cached_tokens(clean_session)
     log = await clean_session.get(ProxyNodeStatusLog, sample["finished_log_id"])
     log.affinity_result = "enabled"
@@ -172,6 +181,29 @@ async def test_cache_hit_stats_affinity_result_includes_label(api_client):
     assert items[0]["group_label"] == "命中亲和节点"
     assert items[0]["request_count"] == 1
     assert items[0]["unreported_count"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group_by", ["affinity_key", "affinity_result"])
+async def test_cache_hit_stats_skips_affinity_dims_when_disabled(api_client, monkeypatch, group_by):
+    """验证亲和路由未开启时亲和键与路由结果维度不查询数据，直接返回空统计。"""
+    client, clean_session = api_client
+    _set_affinity_routing_enabled(monkeypatch, False)
+    await _seed_log_with_cached_tokens(clean_session)
+
+    resp = await client.get(
+        "/request-logs/cache-hit-stats",
+        params={
+            "group_by": group_by,
+            "start_date": "2000-01-01",
+            "end_date": "2099-12-31",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["group_by"] == group_by
+    assert body["items"] == []
+    assert body["affinity_routing_enabled"] is False
 
 
 @pytest.mark.asyncio

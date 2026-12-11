@@ -417,16 +417,25 @@ async def list_cache_hit_stats(
             detail="group_by仅支持app/node/affinity_key/affinity_result",
         )
 
+    affinity_routing_enabled = get_settings_service().settings.affinity_routing_enabled
+    if group_by in ('affinity_key', 'affinity_result') and not affinity_routing_enabled:
+        # 亲和路由未开启时不提供亲和键与路由结果维度，直接返回空统计
+        return CacheHitStatsResponse(
+            group_by=group_by,
+            items=[],
+            affinity_routing_enabled=False,
+        )
+
     range_start, range_end = _parse_date_range(start_date, end_date)
 
     normalized_ownerapp_ids = _normalize_ownerapp_ids(ownerapp_ids)
     if ownerapp_ids is not None and not normalized_ownerapp_ids:
         # 显式传入空集合表示无可见应用，直接返回空统计
-            return CacheHitStatsResponse(
-                group_by=group_by,
-                items=[],
-                affinity_routing_enabled=get_settings_service().settings.affinity_routing_enabled,
-            )
+        return CacheHitStatsResponse(
+            group_by=group_by,
+            items=[],
+            affinity_routing_enabled=affinity_routing_enabled,
+        )
 
     items = await select_cache_hit_stats(
         session=session,
@@ -452,7 +461,7 @@ async def list_cache_hit_stats(
     return CacheHitStatsResponse(
         group_by=group_by,
         items=[CacheHitStatsItem(**item) for item in items],
-        affinity_routing_enabled=get_settings_service().settings.affinity_routing_enabled,
+        affinity_routing_enabled=affinity_routing_enabled,
     )
 
 
