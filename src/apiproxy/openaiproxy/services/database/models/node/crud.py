@@ -2920,6 +2920,7 @@ async def select_app_daily_model_usage_totals_by_range(
     day_end: datetime,
     ownerapp_id: Optional[str] = None,
     model_names: Optional[list[str]] = None,
+    ownerapp_ids: Optional[list[str]] = None,
     session: AsyncSession,
 ) -> list[MonthlyUsageTotalAggregate]:
     """从 AppDailyModelUsage 表查询指定日期区间内的用量总计，按天+应用分组返回。
@@ -2929,6 +2930,7 @@ async def select_app_daily_model_usage_totals_by_range(
         day_end: 结束日期（不含）。
         ownerapp_id: 应用ID过滤。
         model_names: 模型名过滤。
+        ownerapp_ids: 应用ID集合过滤，传入空集合时不返回任何记录。
         session: 异步数据库会话。
 
     Returns:
@@ -2961,6 +2963,9 @@ async def select_app_daily_model_usage_totals_by_range(
             smts = smts.where(AppDailyModelUsage.ownerapp_id == ownerapp_id)
         else:
             smts = smts.where(AppDailyModelUsage.ownerapp_id.is_(None))
+
+    if ownerapp_ids is not None:
+        smts = smts.where(AppDailyModelUsage.ownerapp_id.in_(ownerapp_ids))
 
     if model_names:
         smts = smts.where(AppDailyModelUsage.model_name.in_(model_names))
@@ -3543,6 +3548,7 @@ async def select_realtime_model_usage_totals_by_day(
     day_end: datetime,
     ownerapp_id: Optional[str] = None,
     model_names: Optional[list[str]] = None,
+    ownerapp_ids: Optional[list[str]] = None,
     session: AsyncSession,
 ) -> list[MonthlyUsageTotalAggregate]:
     """从 ProxyNodeStatusLog 实时聚合指定日期区间内的用量总计，按天+应用分组返回。
@@ -3552,6 +3558,7 @@ async def select_realtime_model_usage_totals_by_day(
         day_end: 结束日期（不含）。
         ownerapp_id: 应用ID过滤。
         model_names: 模型名过滤。
+        ownerapp_ids: 应用ID集合过滤，传入空集合时不返回任何记录。
         session: 异步数据库会话。
 
     Returns:
@@ -3587,6 +3594,9 @@ async def select_realtime_model_usage_totals_by_day(
             smts = smts.where(ProxyNodeStatusLog.ownerapp_id == ownerapp_id)
         else:
             smts = smts.where(ProxyNodeStatusLog.ownerapp_id.is_(None))
+
+    if ownerapp_ids is not None:
+        smts = smts.where(ProxyNodeStatusLog.ownerapp_id.in_(ownerapp_ids))
 
     if model_names:
         smts = smts.where(ProxyNodeStatusLog.model_name.in_(model_names))

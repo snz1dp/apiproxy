@@ -13,6 +13,8 @@ from openaiproxy.api.schemas import (
     AppYearlyUsageTotalResponse,
     CacheHitStatsItem,
     CacheHitStatsResponse,
+    DailyCacheUsageItem,
+    DailyCacheUsageResponse,
     ModelServiceRequestLogResponse,
     PageResponse,
 )
@@ -41,6 +43,7 @@ from openaiproxy.services.database.models.proxy.crud import (
     select_proxy_node_status_logs,
 )
 from openaiproxy.services.deps import get_settings_service
+from openaiproxy.services.nodeproxy.affinity import AffinityResult
 from openaiproxy.utils.timezone import current_time_in_timezone, current_timezone
 
 
@@ -78,6 +81,19 @@ def _parse_csv_values(values: Optional[str]) -> Optional[list[str]]:
     parsed_values = [item.strip()
                      for item in normalized.split(",") if item.strip()]
     return parsed_values or None
+
+
+def _normalize_ownerapp_ids(values: Optional[list[str]]) -> Optional[list[str]]:
+    """归一化应用ID列表，每个参数值内再用逗号拆分；未传返回 None，传了但没有有效值返回空列表。"""
+    if values is None:
+        return None
+    normalized: list[str] = []
+    for item in values:
+        for part in item.split(","):
+            part = part.strip()
+            if part:
+                normalized.append(part)
+    return normalized
 
 
 def _today_start() -> datetime:
@@ -215,6 +231,39 @@ def _apply_pagination(items: list, offset: int, limit: Optional[int]) -> list:
     return paginated
 
 
+def _aggregate_daily_cache_usage(*aggregate_lists: list) -> list[dict]:
+    """把按天+应用分组的用量总计合并为按天汇总。
+
+    日汇总表的周期值是 datetime，日志表实时聚合的周期值是 date，统一归一为 date。
+    """
+
+    totals: dict[date, dict[str, int]] = {}
+    fields = ('call_count', 'request_tokens', 'response_tokens', 'total_tokens', 'cached_tokens')
+    for aggregate_list in aggregate_lists:
+        for item in aggregate_list:
+            period = item.month_start
+            day = period.date() if isinstance(period, datetime) else period
+            bucket = totals.setdefault(day, dict.fromkeys(fields, 0))
+            for field in fields:
+                bucket[field] += getattr(item, field, 0)
+
+    items: list[dict] = []
+    for day in sorted(totals):
+        request_tokens = totals[day]['request_tokens']
+        cached_tokens = totals[day]['cached_tokens']
+        items.append({
+            'date': day.strftime('%Y-%m-%d'),
+            'call_count': totals[day]['call_count'],
+            'request_tokens': request_tokens,
+            'cached_tokens': cached_tokens,
+            'uncached_tokens': max(request_tokens - cached_tokens, 0),
+            'response_tokens': totals[day]['response_tokens'],
+            'total_tokens': totals[day]['total_tokens'],
+            'hit_rate': cached_tokens / request_tokens if request_tokens > 0 else 0.0,
+        })
+    return items
+
+
 @router.get(
     "/request-logs",
     dependencies=[Depends(check_api_key)],
@@ -341,11 +390,11 @@ async def list_model_service_request_logs(
 @router.get(
     "/request-logs/cache-hit-stats",
     dependencies=[Depends(check_api_key)],
-    summary="按应用/节点/亲和键统计缓存命中率",
+    summary="按应用/节点/亲和键/路由结果统计缓存命中率",
 )
 async def list_cache_hit_stats(
-    group_by: Annotated[str, Query(description="聚合维度,app/node/affinity_key")] = "app",
-    ownerapp_id: Optional[str] = None,
+    group_by: Annotated[str, Query(description="聚合维度,app/node/affinity_key/affinity_result")] = "app",
+    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,可重复传参或用逗号分隔,传入空值表示无可见应用")] = None,
     node_id: Optional[UUID] = None,
     model_name: Optional[str] = None,
     affinity_key_hash: Optional[str] = None,
@@ -355,23 +404,43 @@ async def list_cache_hit_stats(
     *,
     session: AsyncDbSession,
 ) -> CacheHitStatsResponse:
-    """按应用/节点/亲和键聚合缓存命中率。
+    """按应用/节点/亲和键/路由结果聚合缓存命中率。
 
-    口径：仅统计后端上报了缓存命中数的请求（含上报 0），
+    口径：命中率仅统计后端上报了缓存命中数的请求（含上报 0），
     hit_rate = sum(cached_tokens) / sum(request_tokens)。
+    unreported_count 为同分组内未上报缓存命中数的业务请求数（不含健康探测，含失败请求）。
     日期范围闭区间（YYYY-MM-DD），未传参数时默认查询当天。
     """
-    if group_by not in ("app", "node", "affinity_key"):
+    if group_by not in ("app", "node", "affinity_key", "affinity_result"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="group_by仅支持app/node/affinity_key",
+            detail="group_by仅支持app/node/affinity_key/affinity_result",
+        )
+
+    affinity_routing_enabled = get_settings_service().settings.affinity_routing_enabled
+    if group_by in ('affinity_key', 'affinity_result') and not affinity_routing_enabled:
+        # 亲和路由未开启时不提供亲和键与路由结果维度，直接返回空统计
+        return CacheHitStatsResponse(
+            group_by=group_by,
+            items=[],
+            affinity_routing_enabled=False,
         )
 
     range_start, range_end = _parse_date_range(start_date, end_date)
+
+    normalized_ownerapp_ids = _normalize_ownerapp_ids(ownerapp_ids)
+    if ownerapp_ids is not None and not normalized_ownerapp_ids:
+        # 显式传入空集合表示无可见应用，直接返回空统计
+        return CacheHitStatsResponse(
+            group_by=group_by,
+            items=[],
+            affinity_routing_enabled=affinity_routing_enabled,
+        )
+
     items = await select_cache_hit_stats(
         session=session,
         group_by=group_by,
-        ownerapp_id=_normalize_optional_str(ownerapp_id),
+        ownerapp_ids=normalized_ownerapp_ids,
         node_ids=[node_id] if node_id else None,
         model_name=_normalize_optional_str(model_name),
         affinity_key_hash=_normalize_optional_str(affinity_key_hash),
@@ -386,10 +455,68 @@ async def list_cache_hit_stats(
         for item in items:
             if item['group_key']:
                 item['node_name'] = node_names.get(UUID(item['group_key']))
+    if group_by == 'affinity_result':
+        for item in items:
+            item['group_label'] = AffinityResult.label_of(item['group_key'])
     return CacheHitStatsResponse(
         group_by=group_by,
         items=[CacheHitStatsItem(**item) for item in items],
-        affinity_routing_enabled=get_settings_service().settings.affinity_routing_enabled,
+        affinity_routing_enabled=affinity_routing_enabled,
+    )
+
+
+@router.get(
+    "/request-logs/daily-cache-usage",
+    dependencies=[Depends(check_api_key)],
+    summary="按天统计缓存用量趋势",
+)
+async def list_daily_cache_usage(
+    ownerapp_ids: Annotated[Optional[list[str]], Query(description="限定统计的应用ID集合,可重复传参或用逗号分隔,传入空值表示无可见应用")] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    *,
+    session: AsyncDbSession,
+) -> DailyCacheUsageResponse:
+    """按天汇总缓存用量趋势。
+
+    口径：与用量报表一致，输入 tokens 包含未上报缓存命中量的请求，
+    hit_rate = sum(cached_tokens) / sum(request_tokens)。
+    历史数据读日汇总表，近两天实时聚合日志表。
+    日期范围闭区间（YYYY-MM-DD），未传参数时默认查询最近7天。
+    """
+    normalized_ownerapp_ids = _normalize_ownerapp_ids(ownerapp_ids)
+    if ownerapp_ids is not None and not normalized_ownerapp_ids:
+        # 显式传入空集合表示无可见应用，直接返回空趋势
+        return DailyCacheUsageResponse(items=[])
+
+    if _normalize_optional_str(start_date) is None and _normalize_optional_str(end_date) is None:
+        range_end = _today_start()
+        range_start = range_end - timedelta(days=6)
+    else:
+        range_start, range_end = _parse_date_range(start_date, end_date)
+    range_end_exclusive = range_end + timedelta(days=1)
+
+    # 日 rollup 每天聚合前一天的数据，回退1天到昨天，确保 rollup 未执行时昨天的数据不丢失
+    realtime_start = max(_safe_daily_boundary(), range_start)
+
+    aggregate_lists: list[list] = []
+    if range_start < realtime_start:
+        aggregate_lists.append(await select_app_daily_model_usage_totals_by_range(
+            day_start=range_start,
+            day_end=min(range_end_exclusive, realtime_start),
+            ownerapp_ids=normalized_ownerapp_ids,
+            session=session,
+        ))
+    if range_end_exclusive > realtime_start:
+        aggregate_lists.append(await select_realtime_model_usage_totals_by_day(
+            day_start=realtime_start,
+            day_end=range_end_exclusive,
+            ownerapp_ids=normalized_ownerapp_ids,
+            session=session,
+        ))
+
+    return DailyCacheUsageResponse(
+        items=[DailyCacheUsageItem(**item) for item in _aggregate_daily_cache_usage(*aggregate_lists)],
     )
 
 

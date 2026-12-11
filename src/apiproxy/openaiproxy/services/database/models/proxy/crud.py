@@ -1196,7 +1196,7 @@ async def select_cache_hit_stats(
     *,
     session: AsyncSession,
     group_by: str = 'app',
-    ownerapp_id: Optional[str] = None,
+    ownerapp_ids: Optional[List[str]] = None,
     node_ids: List[UUID] | None = None,
     model_name: Optional[str] = None,
     affinity_key_hash: Optional[str] = None,
@@ -1204,42 +1204,42 @@ async def select_cache_hit_stats(
     end_time: Optional[datetime] = None,
     limit: int = 100,
 ) -> List[dict]:
-    """按应用/节点/亲和键聚合缓存命中率。
+    """按应用/节点/亲和键/路由结果聚合缓存命中率。
 
-    口径：仅统计后端上报了缓存命中数的业务请求（cached_tokens 非 NULL，含上报 0），
-    排除健康探测，命中率 = sum(cached_tokens) / sum(request_tokens)。
+    口径：命中率仅统计后端上报了缓存命中数的业务请求（cached_tokens 非 NULL，含上报 0），
+    排除健康探测（含失败请求），hit_rate = sum(cached_tokens) / sum(request_tokens)。
+    unreported_count 为同分组内未上报缓存命中数的业务请求数，用于计算缓存上报率。
     """
     group_columns = {
         'app': ProxyNodeStatusLog.ownerapp_id,
         'node': ProxyNodeStatusLog.node_id,
         'affinity_key': ProxyNodeStatusLog.affinity_key_hash,
+        'affinity_result': ProxyNodeStatusLog.affinity_result,
     }
     if group_by not in group_columns:
         raise ValueError(f'不支持的聚合维度: {group_by}')
     group_column = group_columns[group_by]
 
+    reported = ProxyNodeStatusLog.cached_tokens.is_not(None)
     total_request_tokens = func.coalesce(
-        func.sum(ProxyNodeStatusLog.request_tokens), 0)
+        func.sum(ProxyNodeStatusLog.request_tokens).filter(reported), 0)
     stmt = (
         select(
             group_column.label('group_key'),
-            func.count(ProxyNodeStatusLog.id).label('request_count'),
-            func.coalesce(func.sum(ProxyNodeStatusLog.cached_tokens),
+            func.count(ProxyNodeStatusLog.id).filter(reported).label('request_count'),
+            func.coalesce(func.sum(ProxyNodeStatusLog.cached_tokens).filter(reported),
                           0).label('cached_tokens'),
             total_request_tokens.label('request_tokens'),
+            func.count(ProxyNodeStatusLog.id).filter(~reported).label('unreported_count'),
         )
-        .where(ProxyNodeStatusLog.cached_tokens.is_not(None))
         .where(ProxyNodeStatusLog.action != RequestAction.healthcheck)
         .group_by(group_column)
         .order_by(total_request_tokens.desc())
         .limit(limit)
     )
 
-    if ownerapp_id is not None:
-        if ownerapp_id:
-            stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id == ownerapp_id)
-        else:
-            stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id.is_(None))
+    if ownerapp_ids is not None:
+        stmt = stmt.where(ProxyNodeStatusLog.ownerapp_id.in_(ownerapp_ids))
     if node_ids:
         stmt = stmt.where(ProxyNodeStatusLog.node_id.in_(node_ids))
     if model_name is not None:
@@ -1260,7 +1260,7 @@ async def select_cache_hit_stats(
 
     result = await session.exec(stmt)
     stats: List[dict] = []
-    for group_key, request_count, cached_tokens, request_tokens in result.all():
+    for group_key, request_count, cached_tokens, request_tokens, unreported_count in result.all():
         cached_tokens = int(cached_tokens or 0)
         request_tokens = int(request_tokens or 0)
         stats.append({
@@ -1268,6 +1268,7 @@ async def select_cache_hit_stats(
             'request_count': int(request_count),
             'cached_tokens': cached_tokens,
             'request_tokens': request_tokens,
+            'unreported_count': int(unreported_count or 0),
             'hit_rate': cached_tokens / request_tokens if request_tokens > 0 else 0.0,
         })
     return stats

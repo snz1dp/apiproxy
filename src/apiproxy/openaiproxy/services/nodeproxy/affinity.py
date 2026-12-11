@@ -29,6 +29,30 @@ class AffinityResult(str, Enum):
     QUEUE_FALLBACK = 'queue_fallback'
     """亲和节点在途请求数超过阈值，放弃亲和走原选点策略"""
 
+    @property
+    def label(self) -> str:
+        """界面展示用的中文名称。"""
+        return _AFFINITY_RESULT_LABELS[self.value]
+
+    @classmethod
+    def label_of(cls, value: Optional[str]) -> Optional[str]:
+        """按取值取中文名称，空值或未知取值返回 None。"""
+        if value is None:
+            return None
+        try:
+            return cls(value).label
+        except ValueError:
+            return None
+
+
+_AFFINITY_RESULT_LABELS = {
+    AffinityResult.ENABLED.value: '命中亲和节点',
+    AffinityResult.DISABLED.value: '亲和路由未开启',
+    AffinityResult.NO_AFFINITY_KEY.value: '无亲和键',
+    AffinityResult.NO_CANDIDATE.value: '无候选节点',
+    AffinityResult.QUEUE_FALLBACK.value: '亲和节点过载回退',
+}
+
 
 def _content_text(content: Any) -> str:
     """把字符串或内容块列表中的文本拼接出来，其余形态视为无文本。"""

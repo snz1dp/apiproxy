@@ -923,15 +923,20 @@ class ModelServiceRequestLogResponse(BaseModel):
 
 
 class CacheHitStatsItem(BaseModel):
-    """缓存命中率聚合项（按应用/节点/亲和键）。"""
+    """缓存命中率聚合项（按应用/节点/亲和键/路由结果）。"""
 
     group_key: Optional[str]
     request_count: int
+    """上报了缓存命中数的请求数，不包含未上报请求（见 unreported_count），业务请求数 = request_count + unreported_count"""
     cached_tokens: int
     request_tokens: int
     hit_rate: float
+    unreported_count: int = 0
+    """未上报缓存命中数的业务请求数（不含健康探测，含失败请求），缓存上报率 = request_count / (request_count + unreported_count)"""
     node_name: Optional[str] = None
     """节点显示名称，仅 group_by=node 时返回"""
+    group_label: Optional[str] = None
+    """分组显示名称，仅 group_by=affinity_result 时返回，未知取值为空"""
 
 
 class CacheHitStatsResponse(BaseModel):
@@ -945,6 +950,30 @@ class CacheHitStatsResponse(BaseModel):
     items: list[CacheHitStatsItem]
     affinity_routing_enabled: bool = False
     """亲和路由是否开启，关闭时亲和键维度无数据，前端可据此隐藏该维度"""
+
+
+class DailyCacheUsageItem(BaseModel):
+    """按天汇总的缓存用量趋势项。"""
+
+    date: str
+    call_count: int
+    """调用次数，口径与用量报表一致"""
+    request_tokens: int
+    cached_tokens: int
+    uncached_tokens: int
+    response_tokens: int
+    total_tokens: int
+    hit_rate: float
+
+
+class DailyCacheUsageResponse(BaseModel):
+    """按天汇总的缓存用量趋势响应参数。
+
+    口径：与用量报表一致，输入 tokens 包含未上报缓存命中量的请求，
+    hit_rate = Σcached_tokens / Σrequest_tokens。
+    """
+
+    items: list[DailyCacheUsageItem]
 
 
 class AppMonthlyModelUsageResponse(BaseModel):
